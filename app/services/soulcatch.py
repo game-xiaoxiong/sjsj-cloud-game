@@ -28,6 +28,39 @@ CATCH_RET = 1133
 DATA_RET = 1129
 BUY_POWER_RET = 1135
 
+# ---------------------------------------------------------------------------
+# 可捕捉武魂表：来自官方 cfg.data propCatchGod_object（21 个），见 data/catch_souls.json。
+# 协议 1130 的 soulId 必须取自此表；qualityType 实际枚举 2~5
+# （totalMax="0,20,12,6,2" 为品质 1..5 的捕获上限，品质 1 上限为 0）。
+# ---------------------------------------------------------------------------
+from json import load as _json_load  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+_CATCH_SOULS: list[dict] | None = None
+
+
+def catch_souls() -> list[dict]:
+    """官方可捕捉武魂配置 [{soul_id,name,scene,total_max,out_of_print...}]。"""
+    global _CATCH_SOULS
+    if _CATCH_SOULS is None:
+        f = _Path(__file__).resolve().parent.parent.parent / "data" / "catch_souls.json"
+        try:
+            _CATCH_SOULS = _json_load(open(f, encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            log.exception("加载可捕捉武魂表失败")
+            _CATCH_SOULS = []
+    return _CATCH_SOULS
+
+
+def catch_soul_options() -> list[dict]:
+    """下拉选项：[{value, label}]（绝版武魂加标记）。"""
+    out = []
+    for s in catch_souls():
+        oop = "（已绝版）" if s.get("out_of_print") else ""
+        out.append({"value": s["soul_id"],
+                    "label": f"{s['soul_id']} - {s['name']} [{s.get('scene','')}]{oop}"})
+    return out
+
 
 @dataclass
 class CatchResult:
@@ -45,10 +78,19 @@ class GodData:
 
 
 def _parse_enter_result(payload: bytes) -> tuple[int, int]:
-    """1131 回包：result(uint)。成功续读 soulId,catchType,totalMax[1..4]。"""
+    """1131 回包：result(uint)。
+
+    result==0 时续读：soulId(uint), catchType(uint), totalMax[1..4](4×uint)
+    —— 品质 1..5 的捕获上限（与配置表 TotalMax="0,20,12,6,2" 对应，索引 1..4）。
+    """
     if len(payload) < 4:
         return -1, 0
     result = struct.unpack_from("<I", payload, 0)[0]
+    if result == 0 and len(payload) >= 28:
+        soul_id, catch_type = struct.unpack_from("<II", payload, 4)
+        maxes = struct.unpack_from("<4I", payload, 12)
+        log.info("进入捕捉成功 soulId=%s catchType=%s 品质上限[1..4]=%s",
+                 soul_id, catch_type, maxes)
     return result, 0
 
 
@@ -69,6 +111,7 @@ _CATCH_MSG = {0: "捕捉成功", 1: "时间到", 2: "捕捉太快", 3: "没有�
 
 async def fetch_god_data(client: GameClient, timeout: float = 5.0) -> GodData | None:
     """发 1128，等待 1129 回包，解析灵力与器灵存量。"""
+    await client.send(commands.godcatch_data())
     payload = await client.wait_for(DATA_RET, timeout)
     return parse_god_data(payload)
 

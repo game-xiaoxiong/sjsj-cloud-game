@@ -90,6 +90,7 @@ async def page_soulcatch(request: Request):
     accounts = await fetch_all("SELECT * FROM accounts ORDER BY id")
     return templates.TemplateResponse(request, "soulcatch.html", {
         "accounts": accounts, "nav": "soulcatch", "title": "魂器捕捉",
+        "soul_options": soulcatch.catch_soul_options(),
     })
 
 
@@ -306,6 +307,16 @@ async def api_soulcatch(account_id: int, request: Request):
     quality_type = int(data.get("quality_type", 0))
     count = min(int(data.get("count", 1)), 50)
     interval = float(data.get("interval", 1.0))
+    # 参数校验（对照官方 propCatchGod 配置与 GodCatchPanel/GodItem 源码）
+    valid_souls = {s["soul_id"]: s for s in soulcatch.catch_souls()}
+    if soul_id not in valid_souls:
+        return JSONResponse({"ok": False, "error": f"soulId {soul_id} 不在可捕捉武魂表（官方 propCatchGod 配置）"}, status_code=400)
+    if quality_type not in (2, 3, 4, 5):
+        return JSONResponse({"ok": False, "error": "qualityType 品质仅支持 2~5（品质 1 无产出）"}, status_code=400)
+    if catch_type not in (1, 3):
+        return JSONResponse({"ok": False, "error": "catchType 仅支持 1（普通捕捉）/ 3（进入地图捕捉）"}, status_code=400)
+    if count < 1 or interval < 0.5:
+        return JSONResponse({"ok": False, "error": "次数至少 1 次，间隔至少 0.5 秒"}, status_code=400)
     c = await get_session_with_retry(account_id)
     if not c:
         return JSONResponse({"ok": False, "error": "未连接（请先登录账号）"}, status_code=400)

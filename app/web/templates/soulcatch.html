@@ -9,18 +9,34 @@
         {% for a in accounts %}<option value="{{ a.id }}" data-status="{{ a.status }}">{{ a.id }} - {{ a.username }} [{{ a.status }}]</option>{% endfor %}
       </select>
     </label>
-    <label>武魂 ID (soulId) <input id="soulId" type="number" value="10501" placeholder="如 10501"></label>
-    <label>捕捉类型 (catchType) <input id="catchType" type="number" value="3" placeholder="1 或 3"></label>
-    <label>器灵品质 (qualityType) <input id="qualityType" type="number" value="0" placeholder="品质类型"></label>
+    <label>武魂 (soulId · 官方 propCatchGod 配置)
+      <select id="soulId">
+        {% for s in soul_options %}<option value="{{ s.value }}">{{ s.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>捕捉方式 (catchType)
+      <select id="catchType">
+        <option value="3">3 - 进入地图捕捉（游戏内正式入口）</option>
+        <option value="1">1 - 普通捕捉</option>
+      </select>
+    </label>
+    <label>器灵品质 (qualityType)
+      <select id="qualityType">
+        <option value="2">品质 2（上限 20）</option>
+        <option value="3">品质 3（上限 12）</option>
+        <option value="4">品质 4（上限 6）</option>
+        <option value="5">品质 5（上限 2，最稀有）</option>
+      </select>
+    </label>
     <label>捕捉次数 <input id="count" type="number" value="5" min="1" max="50"></label>
-    <label>间隔(秒) <input id="interval" type="number" value="1" step="0.5" min="0.2"></label>
+    <label>间隔(秒) <input id="interval" type="number" value="1" step="0.5" min="0.5"></label>
     <div class="form-actions">
       <button class="btn primary" onclick="startCatch()">✦ 开始捕捉</button>
       <button class="btn ghost" onclick="location.reload()">刷新状态</button>
     </div>
   </div>
   <div class="notice">
-    提示：捕捉前请在"账号管理"里填写 gameserToken 并完成登录。捕获结果会记录到操作日志。
+    提示：品质上限来自官方配置 TotalMax（品质 1~5：0/20/12/6/2），实际可捕品质 2~5；每次进入消耗灵力，灵力不足可在游戏内补充。捕获结果会记录到操作日志。
   </div>
 </div>
 

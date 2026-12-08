@@ -324,11 +324,17 @@ async def login_game_server(host: str, port: int, username: str,
             break
         # 512(连接确认)/833 等初始包到达即认为登录被接受
         if 512 in client.last_packets or 833 in client.last_packets:
-            log.info("游戏服已登录 %s:%s user=%s", host, port, username)
-            return client
+            break
     if not client.connected or not client.last_packets:
         await client.close()
         raise ConnectionError(
             f"游戏服拒绝会话（token 可能已失效）{host}:{port} 已收包={sorted(client.last_packets.keys())}")
-    log.info("游戏服已登录 %s:%s user=%s", host, port, username)
+    # join 后服务器会主动推送 1068（全量物品快照），等它缓存进 last_packets，
+    # 供背包刷新直接使用（避免会话中途发 1067 因顶号/竞争被 reset 后无数据可用）
+    for _ in range(16):                       # 最多 ~2.4s
+        if not client.connected or 1068 in client.last_packets:
+            break
+        await asyncio.sleep(0.15)
+    log.info("游戏服已登录 %s:%s user=%s 1068快照=%s", host, port, username,
+             1068 in client.last_packets)
     return client

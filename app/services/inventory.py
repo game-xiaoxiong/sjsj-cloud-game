@@ -12,6 +12,7 @@ PropItem 模板配置后再补（见 docs/PROTOCOL.md）。
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import struct
 from dataclasses import dataclass
@@ -23,6 +24,38 @@ from .auth import add_log
 log = logging.getLogger("sjsj.inventory")
 
 ALL_GOODS_INFO = 1068
+
+# ---------------------------------------------------------------------------
+# 道具模板表：t_subType -> {name, icon, ...}
+# 来自官方 resource/cfg/cfg.data 的 propItem_object（2311 项，AMF3 解析提取，
+# 见 data/prop_items.json；协议包内不下发物品名/图标，客户端也是查此表）。
+# ---------------------------------------------------------------------------
+from json import load as _json_load  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+_PROP_ITEMS: dict[int, dict] | None = None
+
+
+def _prop_items() -> dict[int, dict]:
+    global _PROP_ITEMS
+    if _PROP_ITEMS is None:
+        f = _Path(__file__).resolve().parent.parent.parent / "data" / "prop_items.json"
+        try:
+            _PROP_ITEMS = {int(k): v for k, v in _json_load(open(f, encoding="utf-8")).items()}
+        except Exception:  # noqa: BLE001
+            log.exception("加载道具模板表失败（物品名将显示为 ID）")
+            _PROP_ITEMS = {}
+    return _PROP_ITEMS
+
+
+def lookup_prop(t_sub_type: int) -> dict:
+    """按 t_subType 查模板 {name, icon(数字), kind2...}。"""
+    p = _prop_items().get(t_sub_type)
+    if not p:
+        return {}
+    icon = str(p.get("icon") or "")
+    icon_id = int(icon[5:]) if icon.startswith("icon_") and icon[5:].isdigit() else 0
+    return {"name": p.get("name", ""), "icon_id": icon_id}
 
 
 @dataclass
@@ -219,6 +252,9 @@ def parse_all_goods(payload: bytes) -> list[Item]:
             log.warning("背包解析中途字段不足，已解析 %d 项", len(items))
             break
         if it.item_id != 0:               # 过滤空格子
+            tpl = lookup_prop(it.item_id)
+            it.name = tpl.get("name", "")
+            it.res_id = tpl.get("icon_id", 0)
             items.append(it)
     return items
 
@@ -228,9 +264,23 @@ parse_backpack = parse_all_goods
 
 
 async def request_all(client: GameClient, timeout: float = 6.0) -> bytes:
-    """发 1067 请求所有物品，返回 1068 原始 payload。"""
-    await client.send(commands.goods_request_all())
-    return await client.wait_for(ALL_GOODS_INFO, timeout)
+    """获取全量物品 1068。
+
+    优先用 join 时服务器主动推送的 1068 快照（缓存于 last_packets）；
+    无快照时发 1067 请求并等待；1067 超时后回退快照（顶号/竞争下会话可能
+    中途被服务器 reset，快照是唯一可靠数据源）。
+    """
+    snap = client.last_packets.get(ALL_GOODS_INFO)
+    if snap:
+        return snap
+    try:
+        await client.send(commands.goods_request_all())
+        return await client.wait_for(ALL_GOODS_INFO, timeout)
+    except asyncio.TimeoutError:
+        snap = client.last_packets.get(ALL_GOODS_INFO)
+        if snap:
+            return snap
+        raise
 
 
 async def request_backpack(client: GameClient, category: int = 1, timeout: float = 6.0) -> bytes:
@@ -259,8 +309,9 @@ async def save_items(account_id: int, items: list[Item], category: str | int) ->
                    category, num, index_slot, quality, extra, updated_at)
                    VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))
                    ON CONFLICT(account_id, spec_id) DO UPDATE SET
-                     item_id=excluded.item_id, num=excluded.num, index_slot=excluded.index_slot,
-                     category=excluded.category, updated_at=excluded.updated_at""",
+                     item_id=excluded.item_id, name=excluded.name, res_id=excluded.res_id,
+                     category=excluded.category, num=excluded.num, index_slot=excluded.index_slot,
+                     updated_at=excluded.updated_at""",
                 (account_id, it.spec_id, it.item_id, it.name, it.res_id,
                  GOODS_TYPE_NAME.get(it.type, "backpack"), it.num, it.slot, it.quality,
                  f'{{"type":{it.type}}}'),

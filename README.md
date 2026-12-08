@@ -21,7 +21,7 @@
 - **自动登录**：4399 ptlogin(AES) → check URL → 登录服 2313/521 → 自动获取并缓存 gameserToken；断线自动重登，无需手动填 token
 - **验证码**：4399 风控要求时页面显示验证码图片，输入后自动重试
 - **魂器捕捉**：godcatch 协议 1128/1130/1132，按 soulId/品质/次数执行，结果记日志
-- **背包材料**：1067 请求 → **1068** 解析（`readGoodsInfo` 全分支：type 1/2/3/4/5），物品 `t_subType`/数量/格子/类型入库；已真机验证精确解析 191+ 项
+- **背包材料**：1067/join 快照 → **1068** 解析（`readGoodsInfo` 全分支：type 1/2/3/4/5），物品 `t_subType`/数量/格子/类型入库；按官方 cfg.data 模板表自动填**物品名**；已真机验证精确解析 191+ 项
 - **图标缓存**：resId → 本地文件，首次加载后不再重复下载（无资源站时生成 SVG 占位）
 - **操作日志**：所有账号操作写入 SQLite `op_logs`
 
@@ -65,7 +65,7 @@ data/                   SQLite + 图标缓存（运行期生成）
 ## 待真机校准项（诚实标注）
 
 1. **图标资源**：客户端图标是 `icon_<resId>` 内嵌 swf，无独立 PNG URL。若你有 4399 图标资源站地址，配置 `config.ICON_BASE_URL` 即可启用真实下载；否则用 SVG 占位。
-2. **物品名/图标模板**：协议 1068 **不含 name/resId**，客户端是拿 `t_subType` 查本地 `PropItem` 配置表（`getResXMLObject("PropItem")`，icon=ResId、name=Name）。当前只入库 `t_subType`(=item_id)/数量/格子/类型；要显示名称与图标，需下载该 `PropItem` 资源 XML 并按 t_subType 建索引（后续可做）。
+2. **物品名/图标模板**：协议 1068 不含 name/resId。已从官方 `resource/cfg/cfg.data`（版本 2_379_0_143824）提取 **propItem_object（2311 项）** → `data/prop_items.json`：cfg.data 为 zlib + 索引区（name→offset）+ AMF3 数据区，`_object` 配置头为 `0x0a <U29> 01` + 键值对（提取工具见 `tools/_amf3.py`、`tools/_extract_props.py`）。背包刷新时按 t_subType 自动填 name（已验证：12123→星彩召唤令、12047→初级魂力结晶等）。图标 ResId 形如 `icon_50001`，内嵌 swf 资源，Web 端用 SVG 占位。
 3. **背包解析**：`readGoodsInfo` 全分支（type 1/2/3/4/5）已实现并用真机 1068 包验证，多次 `consumed == len(payload)` 精确解析到末尾；type 4（魂球）字段最多，已逐字段对照 `ByteArrayUtils.readGoodsInfo`。
 4. **gameserToken 生命周期**：token 为一次性/易失效。已实现：会话被服务器拒（零收包关闭）时自动检测 → 清 token → 重新走完整链路拿新 token（`login_game_server` 校验 + `get_session_with_retry` 重试）。
 5. **服务器地址**：自动从官方 `server.xml` 拉取（本地缓存 6 小时，失败用内置兜底），添加账号时只需选区服 1~16，无需填写 host/port。

@@ -1,0 +1,74 @@
+# sjsj-cloud-game
+
+《神将世界》Web 管理端：**Python 纯网络客户端**（不跑 Flash、不播动画），SQLite 本地存储，清新风格 + 移动端自适应。
+
+## 运行环境（本机已存在，无需重建）
+
+| 组件 | 位置 | 说明 |
+|---|---|---|
+| Python | conda env `labubu` → `/opt/path/python/labubu/bin/python` (3.15) | 已装 fastapi / uvicorn / jinja2 / aiosqlite / httpx / python-multipart |
+| Node | fnm `labubu` 备注 → `/opt/path/node/node-versions/v26.14.0` | 本项目默认**不需要** Node（服务端渲染）；仅未来做 SPA 时用 |
+
+启动：
+```bash
+/opt/path/python/labubu/bin/python /opt/labubu/game/sjsj-cloud-game/run.py
+# 浏览器打开 http://localhost:8765
+```
+
+## 功能
+
+- **账号管理**：添加/删除/备注/选区服（**无需手动填 host/port**，自动从官方 `server.xml` 拉取生产服务器）；设置密码后登录全自动
+- **自动登录**：4399 ptlogin(AES) → check URL → 登录服 2313/521 → 自动获取并缓存 gameserToken；断线自动重登，无需手动填 token
+- **验证码**：4399 风控要求时页面显示验证码图片，输入后自动重试
+- **魂器捕捉**：godcatch 协议 1128/1130/1132，按 soulId/品质/次数执行，结果记日志
+- **背包材料**：1067 请求 → **1068** 解析（`readGoodsInfo` 全分支：type 1/2/3/4/5），物品 `t_subType`/数量/格子/类型入库；已真机验证精确解析 191+ 项
+- **图标缓存**：resId → 本地文件，首次加载后不再重复下载（无资源站时生成 SVG 占位）
+- **操作日志**：所有账号操作写入 SQLite `op_logs`
+
+## 协议依据（来自 sj-source 客户端源码逆向）
+
+| 功能 | 命令号 | 说明 |
+|---|---|---|
+| 发包混淆 | — | 密钥 `shabicaikaigua-tongtongsiquanjia`（`NetGameControl.as:412`），收包明文 |
+| 魂器数据 | 1128→1129 | 灵力 power、各 soulId 器灵存量 |
+| 进入捕捉 | 1130→1131 | soulId, catchType；result=0 成功 |
+| 捕捉 | 1132→1133 | qualityType；result=0 成功，附 spirit_pri |
+| 背包列表 | 1067→**1068** | 全量物品，每项 `readUTF specId + readGoodsInfo`；1033 仅格子布局(subType+specId) |
+| 游戏服心跳 | 36878 + 36874 | pingTime(无参) + pingStep(4×int32)，每 15s；发空 36874 会被断开 |
+| 登录游戏服 | 523→joinGame 266 | 账号 + gameserToken |
+| 生产服务器列表 | HTTP `server.xml` | `sjsj-client.wanwan4399.com/www_sjsj/resource/cfg/server.xml`，本地缓存 6h，失败用内置兜底 |
+
+线格式：`[uint32 长度][uint16 协议号][业务数据]`，全小端；发送方向业务数据经"减法+异或"滚动混淆（见 `app/protocol/codec.py`）。
+
+## 目录
+
+```
+app/
+├── config.py          配置/常量/环境标注
+├── db.py              SQLite 建表与访问
+├── protocol/
+│   ├── codec.py       编解码（长度头+混淆+SPT_SNAPSHOT拆包）
+│   ├── client.py      异步 TCP 客户端（心跳/回包监听）
+│   └── commands.py    各协议包构造器
+├── services/
+│   ├── auth.py        登录握手
+│   ├── soulcatch.py   魂器捕捉
+│   ├── inventory.py   背包读取与入库
+│   └── icons.py       图标缓存
+└── web/
+    ├── main.py / routes.py
+    ├── templates/      Jinja2 页面
+    └── static/         CSS(清新风格) + JS
+data/                   SQLite + 图标缓存（运行期生成）
+```
+
+## 待真机校准项（诚实标注）
+
+1. **图标资源**：客户端图标是 `icon_<resId>` 内嵌 swf，无独立 PNG URL。若你有 4399 图标资源站地址，配置 `config.ICON_BASE_URL` 即可启用真实下载；否则用 SVG 占位。
+2. **物品名/图标模板**：协议 1068 **不含 name/resId**，客户端是拿 `t_subType` 查本地 `PropItem` 配置表（`getResXMLObject("PropItem")`，icon=ResId、name=Name）。当前只入库 `t_subType`(=item_id)/数量/格子/类型；要显示名称与图标，需下载该 `PropItem` 资源 XML 并按 t_subType 建索引（后续可做）。
+3. **背包解析**：`readGoodsInfo` 全分支（type 1/2/3/4/5）已实现并用真机 1068 包验证，多次 `consumed == len(payload)` 精确解析到末尾；type 4（魂球）字段最多，已逐字段对照 `ByteArrayUtils.readGoodsInfo`。
+4. **gameserToken 生命周期**：token 为一次性/易失效。已实现：会话被服务器拒（零收包关闭）时自动检测 → 清 token → 重新走完整链路拿新 token（`login_game_server` 校验 + `get_session_with_retry` 重试）。
+5. **服务器地址**：自动从官方 `server.xml` 拉取（本地缓存 6 小时，失败用内置兜底），添加账号时只需选区服 1~16，无需填写 host/port。
+6. **4399 风控**：频繁登录会触发"账号或密码错误（频繁登录可能触发限制）"，请间隔一段时间后重试；验证码会在页面弹出输入框。已加登录冷却（风控 30min / 普通 1min）防反复触发。
+7. **AES 加密**：用系统 `/usr/bin/openssl`（LibreSSL）实现，已与 JS 版字节级验证一致（固定 salt、加 `-A` 去换行）。
+8. **发包校验和**：`encode_frame` 的异或校验和初值必须为 **0**（源码 `NetGameControl.as:417` `_loc5_=0`），prev 初值为 1。此 bug 曾导致游戏服静默丢包、无任何响应。

@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# 运行期数据（本地数据库 + 图标缓存 + 日志）
+data/
+
+# 环境
+.env
+.venv/
+
+# macOS
+.DS_Store

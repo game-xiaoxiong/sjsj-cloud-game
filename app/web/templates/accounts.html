@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-head">
+    <h2>添加账号</h2>
+    <span class="hint">账号密码仅存本地 SQLite</span>
+  </div>
+  <form id="addForm" class="form-grid">
+    <label>账号名 <input name="username" required placeholder="4399 账号 / 用户名"></label>
+    <label>密码 <input name="password" type="password" placeholder="登录密码"></label>
+    <label>备注 <input name="remark" placeholder="例如：主号 / 小号A"></label>
+    <label>区服（自动使用官方生产服务器）
+      <select name="server_id">
+        {% for s in servers %}
+        <option value="{{ s.id }}">{{ s.id }} 区 · {{ s.gameIp }}:{{ s.gamePort }}</option>
+        {% else %}
+        <option value="1">1 区（sj-gs1.wanwan4399.com:15001）</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="form-actions">
+      <button type="submit" class="btn primary">＋ 添加账号</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>账号列表</h2><span class="hint">共 {{ accounts|length }} 个</span></div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr>
+        <th>ID</th><th>账号</th><th>备注</th><th>区服</th><th>状态</th><th>背包</th><th>操作</th>
+      </tr></thead>
+      <tbody>
+      {% for a in accounts %}
+        <tr data-id="{{ a.id }}">
+          <td>{{ a.id }}</td>
+          <td class="uname">{{ a.username }}</td>
+          <td>{{ a.remark or '-' }}</td>
+          <td class="mono">{{ a.server_id or 1 }} 区</td>
+          <td><span class="status {{ a.status }}">{{ a.status }}</span></td>
+          <td>{{ a.item_count }} 项</td>
+          <td class="ops">
+            <button class="btn xs" onclick="loginAccount({{ a.id }})">登录</button>
+            <button class="btn xs ghost" onclick="logoutAccount({{ a.id }})">登出</button>
+            <button class="btn xs danger" onclick="delAccount({{ a.id }})">删除</button>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="empty">还没有账号，先在上方添加一个吧</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>账号设置</h2>
+    <span class="hint">修改密码或区服；登录时自动完成 4399 登录并缓存会话 token</span></div>
+  <div class="form-grid">
+    <label>选择账号
+      <select id="cfgAccount">
+        {% for a in accounts %}<option value="{{ a.id }}" data-server="{{ a.server_id or 1 }}">{{ a.id }} - {{ a.username }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>区服（自动解析官方服务器）
+      <select id="cfgServer">
+        {% for s in servers %}<option value="{{ s.id }}">{{ s.id }} 区 · {{ s.gameIp }}:{{ s.gamePort }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>密码（留空则不修改） <input id="cfgPassword" type="password" placeholder="4399 登录密码"></label>
+    <div class="form-actions">
+      <button class="btn primary" onclick="saveAccountCfg()">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<!-- 验证码弹层（4399 风控需要时显示） -->
+<div id="captchaBox" class="card" style="display:none;border-color:#f0a04b">
+  <div class="card-head"><h2>输入验证码</h2><span class="hint">4399 安全验证</span></div>
+  <div class="filter-row">
+    <img id="captchaImg" alt="验证码" style="height:44px;border-radius:8px;border:1px solid var(--line)">
+    <input id="captchaCode" placeholder="输入图中字符" style="max-width:160px">
+    <input type="hidden" id="captchaId"><input type="hidden" id="captchaAccount">
+    <button class="btn primary" onclick="submitCaptcha()">提交登录</button>
+    <button class="btn ghost" onclick="document.getElementById('captchaBox').style.display='none'">取消</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const r = await fetch('/api/accounts', {method:'POST', body:fd});
+  const j = await r.json();
+  if (j.ok) { toast('账号已添加'); setTimeout(()=>location.reload(), 500); }
+  else toast('添加失败：' + (j.error||''));
+});
+async function loginAccount(id, captcha){
+  // 冷却检查：避免反复点击加重 4399 风控
+  const cd = await (await fetch(`/api/accounts/${id}/cooldown`)).json();
+  if(cd.cooldown > 0){
+    return toast(`登录冷却中，请 ${Math.ceil(cd.cooldown/60)} 分钟后再试`);
+  }
+  const body = captcha ? {captcha: captcha} : {};
+  const r = await fetch(`/api/accounts/${id}/login`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if(j.ok){ toast('已连接游戏服'); setTimeout(()=>location.reload(), 700); return; }
+  if(j.needCaptcha){
+    const box = document.getElementById('captchaBox');
+    document.getElementById('captchaImg').src = j.image || '';
+    document.getElementById('captchaId').value = j.captchaId || '';
+    document.getElementById('captchaAccount').value = id;
+    box.style.display = 'block';
+    box.scrollIntoView({behavior:'smooth', block:'center'});
+    return toast('4399 要求验证码，请输入');
+  }
+  if(j.cooldown){ toast(`${j.error}（${Math.ceil(j.cooldown/60)} 分钟后自动解除）`); return; }
+  toast('连接失败：'+(j.error||''));
+}
+async function logoutAccount(id){
+  await fetch(`/api/accounts/${id}/logout`, {method:'POST'});
+  toast('已登出'); setTimeout(()=>location.reload(), 400);
+}
+async function delAccount(id){
+  if(!confirm('确认删除账号及其所有背包/日志数据？')) return;
+  await fetch(`/api/accounts/${id}/delete`, {method:'POST'});
+  toast('已删除'); setTimeout(()=>location.reload(), 400);
+}
+document.getElementById('cfgAccount').addEventListener('change', e => {
+  const sid = e.target.selectedOptions[0].dataset.server;
+  if (sid) document.getElementById('cfgServer').value = sid;
+});
+async function submitCaptcha(){
+  const id = Number(document.getElementById('captchaAccount').value);
+  const code = document.getElementById('captchaCode').value;
+  if(!code) return toast('请输入验证码');
+  document.getElementById('captchaBox').style.display = 'none';
+  return loginAccount(id, {sessionId: document.getElementById('captchaId').value, code: code});
+}
+async function saveAccountCfg(){
+  const id = document.getElementById('cfgAccount').value;
+  if(!id) return toast('请先添加账号');
+  const body = {server_id: Number(document.getElementById('cfgServer').value)};
+  const pw = document.getElementById('cfgPassword').value;
+  if(pw) body.password = pw;
+  const r = await fetch(`/api/accounts/${id}/update`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  toast((await r.json()).ok ? '配置已保存' : '保存失败');
+}
+</script>
+{% endblock %}

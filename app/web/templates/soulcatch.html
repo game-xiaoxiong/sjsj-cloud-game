@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-head"><h2>魂器捕捉</h2>
+    <span class="hint">godcatch 协议 1128/1130/1132 · 需账号已登录游戏服</span></div>
+  <div class="form-grid">
+    <label>选择账号
+      <select id="acc">
+        {% for a in accounts %}<option value="{{ a.id }}" data-status="{{ a.status }}">{{ a.id }} - {{ a.username }} [{{ a.status }}]</option>{% endfor %}
+      </select>
+    </label>
+    <label>武魂 ID (soulId) <input id="soulId" type="number" value="10501" placeholder="如 10501"></label>
+    <label>捕捉类型 (catchType) <input id="catchType" type="number" value="3" placeholder="1 或 3"></label>
+    <label>器灵品质 (qualityType) <input id="qualityType" type="number" value="0" placeholder="品质类型"></label>
+    <label>捕捉次数 <input id="count" type="number" value="5" min="1" max="50"></label>
+    <label>间隔(秒) <input id="interval" type="number" value="1" step="0.5" min="0.2"></label>
+    <div class="form-actions">
+      <button class="btn primary" onclick="startCatch()">✦ 开始捕捉</button>
+      <button class="btn ghost" onclick="location.reload()">刷新状态</button>
+    </div>
+  </div>
+  <div class="notice">
+    提示：捕捉前请在"账号管理"里填写 gameserToken 并完成登录。捕获结果会记录到操作日志。
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>运行任务</h2></div>
+  <div id="tasks" class="task-box">加载中...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function startCatch(){
+  const id = document.getElementById('acc').value;
+  if(!id) return toast('请先选择账号');
+  const body = {
+    soul_id: Number(document.getElementById('soulId').value),
+    catch_type: Number(document.getElementById('catchType').value),
+    quality_type: Number(document.getElementById('qualityType').value),
+    count: Number(document.getElementById('count').value),
+    interval: Number(document.getElementById('interval').value)
+  };
+  const r = await fetch(`/api/accounts/${id}/soulcatch`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json();
+  toast(j.ok ? '捕捉任务已启动' : ('失败：'+(j.error||'')));
+}
+async function loadTasks(){
+  try { const j = await (await fetch('/api/tasks')).json();
+    document.getElementById('tasks').innerHTML = Object.entries(j).length
+      ? Object.entries(j).map(([k,v])=>`<div class="log-row"><span class="log-action">${k}</span><span class="badge ${v==='running'?'success':'info'}">${v}</span></div>`).join('')
+      : '<div class="empty">无运行中的任务</div>';
+  } catch(e){}
+}
+loadTasks(); setInterval(loadTasks, 3000);
+</script>
+{% endblock %}

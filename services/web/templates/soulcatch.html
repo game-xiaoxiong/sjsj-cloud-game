@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-head"><h2>魂器捕捉</h2>
+    <span class="hint">godcatch 协议 1128/1130/1132 · 需账号已登录游戏服</span></div>
+  <div class="form-grid">
+    <label>选择账号
+      <select id="acc">
+        {% for a in accounts %}<option value="{{ a.id }}" data-status="{{ a.status }}">{{ a.id }} - {{ a.username }} [{{ a.status }}]</option>{% endfor %}
+      </select>
+    </label>
+    <label>武魂 (soulId · 官方 propCatchGod 配置)
+      <select id="soulId">
+        {% for s in soul_options %}<option value="{{ s.value }}">{{ s.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>捕捉方式 (catchType)
+      <select id="catchType">
+        <option value="3">3 - 进入地图捕捉（游戏内正式入口）</option>
+        <option value="1">1 - 普通捕捉</option>
+      </select>
+    </label>
+    <label>器灵品质 (qualityType)
+      <select id="qualityType">
+        <option value="2">品质 2（上限 20）</option>
+        <option value="3">品质 3（上限 12）</option>
+        <option value="4">品质 4（上限 6）</option>
+        <option value="5">品质 5（上限 2，最稀有）</option>
+      </select>
+    </label>
+    <label>捕捉次数 <input id="count" type="number" value="5" min="1" max="50"></label>
+    <label>间隔(秒) <input id="interval" type="number" value="1" step="0.5" min="0.5"></label>
+    <div class="form-actions">
+      <button class="btn primary" onclick="startCatch()">✦ 开始捕捉</button>
+      <button class="btn ghost" onclick="location.reload()">刷新状态</button>
+    </div>
+  </div>
+  <div class="notice">
+    提示：品质上限来自官方配置 TotalMax（品质 1~5：0/20/12/6/2），实际可捕品质 2~5；每次进入消耗灵力，灵力不足可在游戏内补充。捕获结果会记录到操作日志。
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>运行任务</h2></div>
+  <div id="tasks" class="task-box">加载中...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function startCatch(){
+  const id = document.getElementById('acc').value;
+  if(!id) return toast('请先选择账号');
+  const body = {
+    soul_id: Number(document.getElementById('soulId').value),
+    catch_type: Number(document.getElementById('catchType').value),
+    quality_type: Number(document.getElementById('qualityType').value),
+    count: Number(document.getElementById('count').value),
+    interval: Number(document.getElementById('interval').value)
+  };
+  toast('捕捉任务已提交，正在执行...');
+  try {
+    const task = await runTask(`/api/accounts/${id}/soulcatch`, body);
+    if(task.status === 'done'){
+      const res = task._result || {};
+      toast(`捕捉完成：共 ${res.total || 0} 次，成功 ${res.ok || 0} 次`);
+    } else {
+      toast('失败：' + (task.message || ''));
+    }
+    loadTasks();
+  } catch(err){ toast(err.message); }
+}
+const STATUS_LABEL = {pending:'等待执行', dispatched:'已分发', running:'执行中', done:'完成', failed:'失败'};
+async function loadTasks(){
+  try {
+    const j = await (await fetch('/api/tasks?limit=20')).json();
+    const tasks = j.tasks || [];
+    const box = document.getElementById('tasks');
+    if(!tasks.length){ box.innerHTML = '<div class="empty">暂无任务</div>'; return; }
+    box.innerHTML = tasks.map(t => {
+      const label = STATUS_LABEL[t.status] || t.status;
+      const cls = t.status === 'done' ? 'success' : (t.status === 'failed' ? 'danger' : 'info');
+      const msg = t.message ? ` · ${t.message}` : '';
+      return `<div class="log-row">
+        <span class="log-action">#${t.id} ${t.action}</span>
+        <span class="badge ${cls}">${label}${msg}</span>
+      </div>`;
+    }).join('');
+  } catch(e){}
+}
+loadTasks(); setInterval(loadTasks, 3000);
+</script>
+{% endblock %}

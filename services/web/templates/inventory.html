@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-head"><h2>背包材料</h2>
+    <span class="hint">选择账号后刷新背包；材料图标首次加载后缓存到本地</span></div>
+  <div class="filter-row">
+    <select id="accountSel" onchange="location.href='/inventory?account_id='+this.value">
+      <option value="0">-- 选择账号 --</option>
+      {% for a in accounts %}
+      <option value="{{ a.id }}" {{ 'selected' if selected==a.id else '' }}>{{ a.id }} - {{ a.username }}</option>
+      {% endfor %}
+    </select>
+    <select id="catSel">
+      <option value="1">背包(1)</option><option value="2">装备(2)</option>
+      <option value="5">时装(5)</option><option value="6">宝物(6)</option>
+    </select>
+    {% if selected %}
+    <button class="btn primary" onclick="refreshInv({{ selected }})">↻ 刷新背包</button>
+    {% else %}
+    <button class="btn" disabled>请先选择账号</button>
+    {% endif %}
+  </div>
+</div>
+
+{% if selected %}
+<div class="card">
+  <div class="card-head"><h2>材料列表</h2><span class="hint">共 {{ items|length }} 项</span></div>
+  <div class="item-grid">
+    {% for it in items %}
+    <div class="item-card">
+      <div class="item-icon">
+        <img src="/icon-file/{{ it.res_id or 0 }}" alt="" loading="lazy">
+      </div>
+      <div class="item-name" title="{{ it.name }}">{{ it.name or ('物品#' ~ it.item_id) }}</div>
+      <div class="item-meta">
+        <span class="num">×{{ it.num }}</span>
+        <span class="q q{{ it.quality or 0 }}">品质 {{ it.quality or 0 }}</span>
+      </div>
+      <div class="item-sub">格子 {{ it.index_slot }} · {{ it.category }}</div>
+    </div>
+    {% else %}
+    <div class="empty">暂无数据，点击"刷新背包"读取</div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function refreshInv(id){
+  const btn = event.target; btn.disabled = true; btn.textContent = '读取中...';
+  try {
+    // 三服务架构：任务提交 → 总控 → 执行者（持有游戏服会话），轮询直至终态
+    const task = await runTask(`/api/accounts/${id}/inventory/refresh`, {});
+    if (task.status === 'done') {
+      const res = task._result || {};
+      const n = (res.items || []).length;
+      toast(`已读取 ${n} 项`);
+      setTimeout(() => location.reload(), 500);
+    } else {
+      toast('失败：' + (task.message || ''));
+    }
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '↻ 刷新背包';
+  }
+}
+</script>
+{% endblock %}

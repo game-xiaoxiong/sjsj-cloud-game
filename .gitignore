@@ -6,6 +6,7 @@ __pycache__/
 data/*
 # 道具模板表是必需静态数据（官方 cfg.data 提取），随仓库提交
 !data/prop_items.json
+!data/catch_souls.json
 
 # 环境
 .env

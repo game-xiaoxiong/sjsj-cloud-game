@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stat-grid">
+  <div class="stat-card card tu1">
+    <div class="stat-num">{{ stats['accounts'] }}</div><div class="stat-label">账号总数</div>
+  </div>
+  <div class="stat-card card tu2">
+    <div class="stat-num">{{ stats['online'] }}</div><div class="stat-label">在线账号</div>
+  </div>
+  <div class="stat-card card tu3">
+    <div class="stat-num">{{ stats['items'] }}</div><div class="stat-label">背包物品</div>
+  </div>
+  <div class="stat-card card tu4">
+    <div class="stat-num">{{ stats['icons'] }}</div><div class="stat-label">已缓存图标</div>
+  </div>
+</div>
+
+<div class="quick-actions card">
+  <div class="card-head"><h2>快捷操作</h2></div>
+  <div class="btn-row">
+    <a class="btn primary" href="/accounts">＋ 添加账号</a>
+    <a class="btn" href="/inventory">▦ 查看背包</a>
+    <a class="btn" href="/soulcatch">✦ 魂器捕捉</a>
+    <a class="btn" href="/logs">☷ 查看日志</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>最近操作</h2><a href="/logs" class="link">全部 →</a></div>
+  <div class="log-list">
+    {% for l in logs %}
+    <div class="log-row">
+      <span class="badge {{ l.level }}">{{ l.level }}</span>
+      <span class="log-action">{{ l.action }}</span>
+      <span class="log-detail">{{ l.detail or '' }}</span>
+      <span class="log-time">{{ l.created_at }}</span>
+    </div>
+    {% else %}
+    <div class="empty">暂无操作记录</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

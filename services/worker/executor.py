@@ -1,0 +1,169 @@
+"""执行者：账号会话管理 + 任务执行（login / inventory_refresh / soulcatch）。
+
+- sessions: account_id -> GameClient（保持游戏服长连接）
+- 收到总控推送的任务后按 action 执行，结果/日志回传
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+from .game.protocol.client import GameClient
+from .game.services import auth, inventory, servers, soulcatch
+
+log = logging.getLogger("sjsj.worker.executor")
+
+
+class LoginError(RuntimeError):
+    """登录失败，携带原始结果（验证码/冷却等）。"""
+
+    def __init__(self, result: dict):
+        super().__init__(result.get("error", "登录失败"))
+        self.result = result
+
+
+class Executor:
+    def __init__(self):
+        self.sessions: dict[int, GameClient] = {}
+        self._tokens: dict[int, str] = {}          # account_id -> gameserToken（内存缓存）
+        self._pending: set[int] = set()            # 执行中的账号（防并发登录）
+
+    # ------------------------------------------------------------------ 会话
+    def session(self, account_id: int) -> GameClient | None:
+        c = self.sessions.get(account_id)
+        return c if c and c.connected else None
+
+    async def drop_session(self, account_id: int) -> None:
+        c = self.sessions.pop(account_id, None)
+        if c:
+            try:
+                await c.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ------------------------------------------------------------------ 登录
+    async def ensure_session(self, account_id: int, creds: dict,
+                             logger: auth.TaskLogger, captcha: dict | None = None) -> GameClient:
+        """取会话；无会话/断开时自动登录（fetch_token → 游戏服 join）。失败抛异常。"""
+        c = self.session(account_id)
+        if c:
+            return c
+        if account_id in self._pending:
+            raise RuntimeError("该账号正在登录中，请稍后")
+        self._pending.add(account_id)
+        try:
+            async with auth.login_lock(account_id):
+                c = self.session(account_id)
+                if c:
+                    return c
+                username = creds.get("username", "")
+                password = creds.get("password", "")
+                server_id = int(creds.get("server_id", 1))
+                # 先试缓存 token（token 单次使用，失败后重新获取）
+                token = self._tokens.get(account_id, "") or creds.get("token", "")
+                if token:
+                    try:
+                        c = await self._connect_game(username, server_id, token, logger)
+                        return c
+                    except Exception as e:  # noqa: BLE001
+                        logger.log("login", "warn", f"缓存 token 连接失败，重新登录: {e}")
+                if not password:
+                    raise RuntimeError("无游戏服会话且账号未设置密码，无法自动登录")
+                r = await auth.fetch_token(account_id, username, password,
+                                           server_id, logger, captcha)
+                if not r.get("ok"):
+                    raise LoginError(r)
+                self._tokens[account_id] = r["token"]
+                c = await self._connect_game(username, server_id, r["token"], logger)
+                return c
+        finally:
+            self._pending.discard(account_id)
+
+    async def _connect_game(self, username: str, server_id: int, token: str,
+                            logger: auth.TaskLogger) -> GameClient:
+        host, port = await servers.game_server(server_id)
+        c = await auth.login_game_server(host, port, username, token)
+        logger.log("login", "success", f"已连接游戏服 {host}:{port}")
+        return c
+
+    # ------------------------------------------------------------------ 任务执行
+    async def execute(self, task: dict) -> dict:
+        """执行总控下发的任务，返回 {status, message, result, logs}。
+
+        status: running（首次回传）/ done / failed
+        """
+        task_id = task["task_id"]
+        account_id = task["account_id"]
+        action = task["action"]
+        params = task.get("params") or {}
+        creds = task.get("credentials") or {}
+        logger = auth.TaskLogger(account_id, creds.get("username", ""))
+        try:
+            if action == "login":
+                return await self._do_login(task_id, account_id, creds, params, logger)
+            if action == "inventory_refresh":
+                return await self._do_inventory(account_id, creds, params, logger)
+            if action == "soulcatch":
+                return await self._do_soulcatch(account_id, creds, params, logger)
+            return self._failed(logger, f"未知动作 {action}")
+        except LoginError as e:
+            return self._failed(logger, str(e), extra=e.result)
+        except Exception as e:  # noqa: BLE001
+            log.exception("任务 %s 执行异常", task_id)
+            # 会话可能已坏，丢弃
+            if not (self.session(account_id)):
+                self.sessions.pop(account_id, None)
+            return self._failed(logger, str(e) or type(e).__name__)
+
+    @staticmethod
+    def _done(logger: auth.TaskLogger, message: str, result: dict) -> dict:
+        return {"status": "done", "message": message, "result": result,
+                "logs": logger.as_list()}
+
+    @staticmethod
+    def _failed(logger: auth.TaskLogger, message: str, extra: dict | None = None) -> dict:
+        logger.log("task", "error", message)
+        return {"status": "failed", "message": message, "result": extra or {},
+                "logs": logger.as_list()}
+
+    # -- 各动作 --------------------------------------------------------------
+    async def _do_login(self, task_id, account_id, creds, params, logger) -> dict:
+        c = await self.ensure_session(account_id, creds, logger,
+                                      captcha=params.get("captcha"))
+        self.sessions[account_id] = c
+        return self._done(logger, "登录成功，会话已建立", {
+            "username": creds.get("username"), "connected": True})
+
+    async def _do_inventory(self, account_id, creds, params, logger) -> dict:
+        c = await self.ensure_session(account_id, creds, logger)
+        self.sessions[account_id] = c
+        payload = await inventory.request_all(c)
+        items = inventory.parse_all_goods(payload)
+        logger.log("inventory", "success", f"读取背包 {len(items)} 项")
+        return self._done(logger, f"读取背包 {len(items)} 项", {
+            "items": [{"spec_id": it.spec_id, "item_id": it.item_id, "name": it.name,
+                       "res_id": it.res_id, "num": it.num, "index_slot": it.slot,
+                       "quality": it.quality,
+                       "category": inventory.GOODS_TYPE_NAME.get(it.type, "backpack"),
+                       "extra": f'{{"type":{it.type}}}'} for it in items],
+        })
+
+    async def _do_soulcatch(self, account_id, creds, params, logger) -> dict:
+        soul_id = int(params.get("soul_id", 0))
+        catch_type = int(params.get("catch_type", 3))
+        quality_type = int(params.get("quality_type", 2))
+        count = min(int(params.get("count", 1)), 50)
+        interval = float(params.get("interval", 1.0))
+        c = await self.ensure_session(account_id, creds, logger)
+        self.sessions[account_id] = c
+        results = await soulcatch.catch_loop(c, logger, soul_id, catch_type,
+                                             quality_type, count, interval)
+        ok = sum(1 for r in results if r.ok)
+        msg = f"完成 {len(results)} 次，成功 {ok} 次"
+        logger.log("soulcatch_task", "success" if ok else "warn", msg)
+        return self._done(logger, msg, {
+            "total": len(results), "ok": ok,
+            "details": [{"ok": r.ok, "code": r.code, "message": r.message,
+                         "spirit_pri": r.spirit_pri} for r in results],
+        })

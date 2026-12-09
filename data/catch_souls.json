@@ -1,0 +1,212 @@
+[
+ {
+  "soul_id": 10018,
+  "name": "金龙鱼",
+  "scene": "定军山幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10020,
+  "name": "疾雷",
+  "scene": "天水幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10026,
+  "name": "双股剑",
+  "scene": "定军山幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10031,
+  "name": "流星剑",
+  "scene": "定军山幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10038,
+  "name": "疾燕剑",
+  "scene": "濮阳幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10039,
+  "name": "舞蝶弓",
+  "scene": "天水幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": true,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10044,
+  "name": "天道",
+  "scene": "赤壁幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10048,
+  "name": "魔炎巨炮",
+  "scene": "武昌幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10050,
+  "name": "倚天剑",
+  "scene": "定军山幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10052,
+  "name": "噬血苍狼",
+  "scene": "濮阳幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": true,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10053,
+  "name": "迅影",
+  "scene": "汉中幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": true,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10064,
+  "name": "紫莲",
+  "scene": "洛水幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": true,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10065,
+  "name": "墨影",
+  "scene": "洛水幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": true,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10069,
+  "name": "风神腿",
+  "scene": "汉中幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10070,
+  "name": "雷神",
+  "scene": "武昌幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10073,
+  "name": "歌尽",
+  "scene": "凤仪亭幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10076,
+  "name": "无影剑",
+  "scene": "定军山幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10080,
+  "name": "鬼斩斧",
+  "scene": "武昌幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10101,
+  "name": "白隼",
+  "scene": "定军山幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10126,
+  "name": "舞蝶弓",
+  "scene": "天水幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ },
+ {
+  "soul_id": 10153,
+  "name": "雅哒",
+  "scene": "仁和堡幻境",
+  "total_max": "0,20,12,6,2",
+  "out_of_print": false,
+  "time": 60,
+  "gold": "10",
+  "silver": "1000"
+ }
+]

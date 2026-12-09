@@ -9,11 +9,43 @@
 | Python | conda env `labubu` → `/opt/path/python/labubu/bin/python` (3.15) | 已装 fastapi / uvicorn / jinja2 / aiosqlite / httpx / python-multipart |
 | Node | fnm `labubu` 备注 → `/opt/path/node/node-versions/v26.14.0` | 本项目默认**不需要** Node（服务端渲染）；仅未来做 SPA 时用 |
 
-启动：
+启动（旧版单进程，保留兼容）：
 ```bash
 /opt/path/python/labubu/bin/python /opt/labubu/game/sjsj-cloud-game/run.py
 # 浏览器打开 http://localhost:8765
 ```
+
+## 三服务架构（当前推荐）
+
+原单进程拆成三个独立进程，职责分离：
+
+| 服务 | 端口 | 职责 | 代码 |
+|---|---|---|---|
+| 总控 Master | **8800** | 任务调度分发、账号 CRUD、WebSocket 执行者管理、独占写主库 | `services/master` |
+| 执行者 Worker | — | 持有游戏服长连接，执行登录/背包/猎魂协议，结果回传 | `services/worker` |
+| Web 管理平台 | **8765** | 页面渲染（只读共享库）、把操作转成任务提交给总控 | `services/web` |
+
+数据流：`Web (HTTP) → 总控 (WS 推送) → 执行者 (游戏服) → 结果回传总控落库 → Web 只读展示`。
+
+```bash
+cd /opt/labubu/game/sjsj-cloud-game
+PY=/opt/path/python/labubu/bin/python
+
+# 1) 总控（HTTP API + WS /ws，默认 0.0.0.0:8800）
+$PY -m services.master.main
+
+# 2) 执行者（主动连总控；默认 ws://127.0.0.1:8800/ws）
+$PY -m services.worker.main
+# 可指定：SJSJ_EXECUTOR_ID=worker-1、SJSJ_MASTER_HOST/PORT
+
+# 3) Web 管理平台（默认 8765）
+$PY -m services.web.main
+# 可指定：SJSJ_WEB_PORT、SJSJ_MASTER_HOST/PORT、SJSJ_DATA_DIR
+```
+
+多执行者：在另一台机器运行 worker，设置 `SJSJ_MASTER_HOST=<总控IP>` 即可；同一账号的任务会优先路由到已持有其游戏服会话的执行者。
+
+主库 `data/sjsj_cloud.db` 由总控独占写，Web 只读；`tasks` 表记录 `pending → dispatched → running → done/failed` 全流程。执行者断线后总控自动释放账号绑定，任务保持 pending 等待重分发。
 
 ## 功能
 
@@ -60,6 +92,11 @@ app/
     ├── templates/      Jinja2 页面
     └── static/         CSS(清新风格) + JS
 data/                   SQLite + 图标缓存（运行期生成）
+services/               三服务拆分
+├── common/             端口/消息协议/动作常量
+├── master/             总控：调度器、任务 API、WS 接入、主库
+├── worker/             执行者：WS 客户端、会话管理、游戏协议栈
+└── web/                Web 管理平台：只读渲染 + 任务提交
 ```
 
 ## 待真机校准项（诚实标注）

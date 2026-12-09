@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-head"><h2>操作日志</h2>
+    <span class="hint">所有账号操作均记录在本地 SQLite</span></div>
+  <div class="filter-row">
+    <select id="accFilter" onchange="this.value && (location.href='/logs?account_id='+this.value)">
+      <option value="0">全部账号</option>
+      {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if request.query_params.get('account_id')==a.id|string else '' }}>{{ a.id }} - {{ a.username }}</option>{% endfor %}
+    </select>
+    <select id="lvlFilter" onchange="location.href='/logs?level='+this.value{% if request.query_params.get('account_id') %}&account_id={{ request.query_params.get('account_id') }}{% endif %}">
+      <option value="">全部级别</option>
+      <option value="info">info</option><option value="success">success</option>
+      <option value="warn">warn</option><option value="error">error</option>
+    </select>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head"><h2>记录（最近 300 条）</h2></div>
+  <div class="log-list">
+    {% for l in logs %}
+    <div class="log-row">
+      <span class="badge {{ l.level }}">{{ l.level }}</span>
+      <span class="log-account">{{ l.username or ('#'~l.account_id or '系统') }}</span>
+      <span class="log-action">{{ l.action }}</span>
+      <span class="log-detail">{{ l.detail or '' }}</span>
+      <span class="log-time">{{ l.created_at }}</span>
+    </div>
+    {% else %}
+    <div class="empty">暂无日志</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

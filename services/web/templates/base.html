@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>{{ title }} · 神将世界云管理</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- 顶部栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">SJ</span>
+      <span class="brand-name">神将世界 · 云管理</span>
+    </div>
+    <button class="menu-toggle" id="menuToggle" aria-label="菜单">☰</button>
+  </header>
+
+  <div class="layout">
+    <!-- 侧边导航（移动端变抽屉） -->
+    <aside class="sidebar" id="sidebar">
+      <nav>
+        <a href="/" class="nav-item {{ 'active' if nav == 'home' else '' }}"><span class="ico">⌂</span>总览</a>
+        <a href="/accounts" class="nav-item {{ 'active' if nav == 'accounts' else '' }}"><span class="ico">☺</span>账号管理</a>
+        <a href="/inventory" class="nav-item {{ 'active' if nav == 'inventory' else '' }}"><span class="ico">▦</span>背包材料</a>
+        <a href="/soulcatch" class="nav-item {{ 'active' if nav == 'soulcatch' else '' }}"><span class="ico">✦</span>魂器捕捉</a>
+        <a href="/logs" class="nav-item {{ 'active' if nav == 'logs' else '' }}"><span class="ico">☷</span>操作日志</a>
+      </nav>
+      <div class="side-foot">
+        <div class="env-tag">Python · labubu</div>
+        <div class="env-tag">SQLite · 本地存储</div>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+
+    <!-- 主内容 -->
+    <main class="content">
+      <div class="page-head">
+        <h1>{{ title }}</h1>
+        <p class="subtitle">清新 · 轻量 · 本地优先</p>
+      </div>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <!-- 全局提示 -->
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

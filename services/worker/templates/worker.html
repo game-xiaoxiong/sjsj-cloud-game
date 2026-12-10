@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>执行者本机管理 · 神将世界</title>
+  <style>
+    :root{--bg:#f5f8f6;--card:#fff;--line:#e3ebe6;--text:#23342c;--muted:#7b8d84;--primary:#2fa36b;--danger:#e26060}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+    .wrap{max-width:880px;margin:0 auto;padding:20px 16px 60px}
+    header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+    .brand-mark{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:12px;background:var(--primary);color:#fff;font-weight:700}
+    h1{font-size:20px;margin:0;flex:1}
+    h2{font-size:16px;margin:0 0 14px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 2px 10px rgba(30,60,40,.04)}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    input{flex:1;min-width:160px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;font-size:14px;background:#fff;color:var(--text)}
+    input.short{flex:0 0 150px}
+    button{padding:9px 16px;border:0;border-radius:9px;background:var(--primary);color:#fff;font-size:14px;cursor:pointer;white-space:nowrap}
+    button.ghost{background:#edf3ef;color:var(--text)}
+    button.danger{background:var(--danger)}
+    .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;font-size:13px;color:var(--muted)}
+    .kv b{color:var(--text);font-weight:600;word-break:break-all}
+    .online{color:var(--primary);font-weight:600}
+    .offline{color:var(--muted)}
+    .item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+    .item:last-child{border-bottom:0}
+    .item .name{flex:1;font-weight:600}
+    .badge{font-size:12px;padding:2px 8px;border-radius:20px;background:#edf3ef;color:var(--muted)}
+    .hint{font-size:12px;color:var(--muted);margin-top:8px}
+    #msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#23342c;color:#fff;padding:10px 18px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none}
+    #msg.show{opacity:1}
+    @media(max-width:600px){.kv{grid-template-columns:88px 1fr}input.short{flex:1 1 100%}.row button{width:100%}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="brand-mark">SJ</span>
+    <h1>执行者本机管理</h1>
+    <span class="badge" id="conn">检测中…</span>
+  </header>
+
+  <div class="card">
+    <h2>执行者状态</h2>
+    <div class="kv">
+      <span>电脑 UUID</span><b>{{ executor_id }}</b>
+      <span>manage 地址</span><b id="mBase">{{ manage_base }}</b>
+      <span>WS 地址</span><b id="wsUrl">—</b>
+      <span>绑定平台账号</span><b id="boundUser">—</b>
+      <span>游戏服会话</span><b id="sessions">—</b>
+    </div>
+    <div class="hint">此 UUID 是这台电脑的唯一标识。可复制到 Web 控制台「执行者绑定」，或在下方直接绑定。</div>
+  </div>
+
+  <div class="card">
+    <h2>绑定平台账号</h2>
+    <div class="row">
+      <input id="bUser" placeholder="平台账号（如 default）" value="default" autocomplete="username">
+      <input id="bPass" type="password" placeholder="平台密码" autocomplete="current-password">
+      <button onclick="bind()">绑定到该账号</button>
+    </div>
+    <div class="hint">用平台账号登录 manage 后立即把本机 UUID 绑定过去；平台密码不会保存在本机。</div>
+  </div>
+
+  <div class="card">
+    <h2>游戏账号列表</h2>
+    <div id="accList">加载中…</div>
+    <div class="row" style="margin-top:12px">
+      <input id="gUser" placeholder="游戏账号（4399）">
+      <input id="gPass" type="password" placeholder="游戏密码（仅存本机）">
+      <button onclick="addCred()">添加 / 修改</button>
+    </div>
+    <div class="hint">密码只保存在本机 <code>data/credentials.json</code>；manage 不存储游戏密码。任务由本机执行。</div>
+  </div>
+
+  <div class="card">
+    <h2>manage 服务器设置</h2>
+    <div class="row">
+      <input id="mInput" placeholder="http://127.0.0.1:8800" value="{{ manage_base }}">
+      <button onclick="setManage()">保存并连接</button>
+      <button class="ghost" onclick="reconnect()">重新连接</button>
+    </div>
+    <div class="hint">修改后自动断开并重新连接新的 manage，无需重启执行者。</div>
+  </div>
+</div>
+<div id="msg"></div>
+
+<script>
+function toast(t){const el=document.getElementById('msg');el.textContent=t;el.classList.add('show');clearTimeout(window._t);window._t=setTimeout(()=>el.classList.remove('show'),2600)}
+async function api(url, method='GET', body){
+  const r = await fetch(url,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+  return await r.json();
+}
+async function load(){
+  try{
+    const s=await api('/api/state');
+    document.getElementById('conn').textContent=s.connected?'● 已连接 manage':'○ 未连接';
+    document.getElementById('conn').className='badge '+(s.connected?'online':'offline');
+    document.getElementById('mBase').textContent=s.manage_base;
+    document.getElementById('mInput').value=s.manage_base;
+    document.getElementById('wsUrl').textContent=s.ws_url;
+    document.getElementById('boundUser').textContent=s.bound_user||'尚未绑定';
+    document.getElementById('sessions').textContent=s.sessions.length?s.sessions.map(x=>x.account_id+(x.connected?'(在线)':'(断开)')).join('、'):'无';
+    const c=await api('/api/credentials');
+    document.getElementById('accList').innerHTML=(c.accounts||[]).length
+      ? c.accounts.map(a=>`<div class="item"><span class="name">${esc(a.username)}</span>
+          <span class="badge">${a.has_password?'密码已保存':'无密码'}</span>
+          <button class="danger" onclick="delCred('${encodeURIComponent(a.username)}')">删除</button></div>`).join('')
+      : '<div class="hint">还没有游戏账号，先在下方添加。</div>';
+  }catch(e){toast('状态加载失败：'+e.message)}
+}
+async function bind(){
+  const j=await api('/api/bind','POST',{username:document.getElementById('bUser').value.trim(),password:document.getElementById('bPass').value});
+  toast(j.ok?('已绑定到 '+j.bound_user):('失败：'+(j.error||'')));
+  if(j.ok){document.getElementById('bPass').value='';load()}
+}
+async function addCred(){
+  const username=document.getElementById('gUser').value.trim(),password=document.getElementById('gPass').value;
+  if(!username||!password)return toast('请填写账号和密码');
+  const j=await api('/api/credentials','POST',{username,password});
+  toast(j.ok?'已保存到本机':'失败：'+(j.error||''));
+  if(j.ok){document.getElementById('gUser').value='';document.getElementById('gPass').value='';load()}
+}
+async function delCred(u){
+  if(!confirm('删除本机保存的该账号密码？'))return;
+  const j=await api('/api/credentials/'+u,'DELETE');
+  toast(j.ok?'已删除':'失败');load();
+}
+async function setManage(){
+  const base=document.getElementById('mInput').value.trim().replace(/\/+$/,'');
+  const j=await api('/api/manage','POST',{manage_base:base});
+  toast(j.ok?'已切换并连接：'+j.ws_url:('失败：'+(j.error||'')));load();
+}
+async function reconnect(){const j=await api('/api/reconnect','POST',{});toast('正在重连 '+j.ws_url);load()}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+load();setInterval(load,4000);
+</script>
+</body>
+</html>

@@ -42,5 +42,10 @@ def remove(username: str) -> None:
         _FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def raw() -> dict[str, str]:
+    """返回所有本地凭据（仅供本机管理页展示/编辑，不对外暴露）。"""
+    return _load()
+
+
 def get(username: str) -> str:
     return _load().get(username, "")

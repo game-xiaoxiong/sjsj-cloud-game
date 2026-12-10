@@ -24,7 +24,7 @@
 | 服务 | 端口 | 职责 | 代码 |
 |---|---|---|---|
 | 总控 Master | **8800** | 任务调度分发、账号 CRUD、WebSocket 执行者管理、独占写主库 | `services/master` |
-| 执行者 Worker | — | 持有游戏服长连接，执行登录/背包/猎魂协议，结果回传 | `services/worker` |
+| 执行者 Worker | **本机 8766**（管理页） | 持有游戏服长连接，执行登录/背包/猎魂协议，结果回传；本机管理页配置 manage/账号/绑定 | `services/worker` |
 | Web 管理平台 | **8765** | 页面渲染（只读共享库）、把操作转成任务提交给总控 | `services/web` |
 
 数据流：`Web (HTTP) → 总控 (WS 推送) → 执行者 (游戏服) → 结果回传总控落库 → Web 只读展示`。
@@ -57,6 +57,8 @@ $PY -m services.web.main
   - `default` 账号可在控制台「用户管理」创建用户、改任意用户的 `expired_at`（`expired_at=0` 表示永不过期）。
   - JWT 密钥用环境变量 `SJSJ_JWT_SECRET` 覆盖（部署多机时 Web/manage/worker 需保持一致）。
 - **执行者（电脑）唯一标识**：worker 首次启动自动生成 UUID 写入 `data/worker_id.txt`，注册时上报 manage；控制台「执行者绑定」填该 UUID 即把电脑绑到当前平台账号。
+  - worker 本机管理页：`http://127.0.0.1:8766`（端口可用 `SJSJ_WORKER_UI_PORT` 改）。只做三件事：看游戏账号列表（密码仅显示是否设置、可增删改）、绑定平台账号（输入平台账号密码，立即把本机 UUID 绑到该账号，密码不保存）、设置 manage 服务器地址（保存后热切换 WS，无需重启）。
+  - 也可设置 `SJSJ_MANAGE_BASE` 环境变量指定 manage 地址；页面改动写入 `data/worker_config.json`（不提交）。
   - 一个执行者 UUID 只能绑一个平台用户；未绑定的执行者不会收到该用户账号的任务。
   - 游戏账号可指定 `executor_id`（添加账号时选择），未指定则 manage 自动挑当前用户绑定的空闲执行者。
   - 总控重启后执行者自动重连并重新申报账号绑定/在线状态，不会丢会话。

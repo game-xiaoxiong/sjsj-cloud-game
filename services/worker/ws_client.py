@@ -16,12 +16,25 @@ log = logging.getLogger("sjsj.worker.ws")
 
 
 class MasterLink:
-    def __init__(self, executor, executor_id: str, ws_url: str, name: str = ""):
+    def __init__(self, executor, executor_id: str, ws_url: str, name: str = "",
+                 manage_base: str = ""):
         self.executor = executor
         self.executor_id = executor_id
         self.name = name
         self.ws_url = ws_url
+        self.manage_base = manage_base
         self._ws = None
+
+    def reconfigure(self, manage_base: str) -> None:
+        """热切换 manage 地址：断开当前 WS，重连循环自动用新地址。"""
+        from urllib.parse import urlparse
+        self.manage_base = manage_base.rstrip("/")
+        u = urlparse(self.manage_base)
+        scheme = "wss" if u.scheme == "https" else "ws"
+        self.ws_url = f"{scheme}://{u.netloc}/ws"
+        if self._ws is not None:
+            import asyncio
+            asyncio.create_task(self._ws.close())
 
     async def run(self) -> None:
         """主循环：连接 → 注册 → 收任务；断线自动重连。"""

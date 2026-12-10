@@ -20,23 +20,15 @@
         <option value="1">1 - 普通捕捉</option>
       </select>
     </label>
-    <label>器灵品质 (qualityType)
-      <select id="qualityType">
-        <option value="2">品质 2（上限 20）</option>
-        <option value="3">品质 3（上限 12）</option>
-        <option value="4">品质 4（上限 6）</option>
-        <option value="5">品质 5（上限 2，最稀有）</option>
-      </select>
-    </label>
-    <label>捕捉次数 <input id="count" type="number" value="5" min="1" max="50"></label>
-    <label>间隔(秒) <input id="interval" type="number" value="1" step="0.5" min="0.5"></label>
+    <label>进图轮数 <input id="count" type="number" value="4" min="0" max="20" title="0=直到灵力耗尽"></label>
+    <label>间隔(秒) <input id="interval" type="number" value="1.5" step="0.5" min="0.3"></label>
     <div class="form-actions">
       <button class="btn primary" onclick="startCatch()">✦ 开始捕捉</button>
       <button class="btn ghost" onclick="location.reload()">刷新状态</button>
     </div>
   </div>
   <div class="notice">
-    提示：品质上限来自官方配置 TotalMax（品质 1~5：0/20/12/6/2），实际可捕品质 2~5；每次进入消耗灵力，灵力不足可在游戏内补充。捕获结果会记录到操作日志。
+    提示：品质自动挑当前最高的（品质 2~5，无需手填）。轮数=进图次数，每轮有 60 秒时间窗口，期间可连续抓满最多 27 个器灵；抓到时间到后重进下一轮，直到轮数用完或灵力耗尽（轮数填 0 = 一直抓到灵力耗尽）。每次进图消耗 1 点灵力。捕获结果会记录到操作日志。
   </div>
 </div>
 
@@ -54,7 +46,6 @@ async function startCatch(){
   const body = {
     soul_id: Number(document.getElementById('soulId').value),
     catch_type: Number(document.getElementById('catchType').value),
-    quality_type: Number(document.getElementById('qualityType').value),
     count: Number(document.getElementById('count').value),
     interval: Number(document.getElementById('interval').value)
   };

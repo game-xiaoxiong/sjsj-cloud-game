@@ -10,7 +10,8 @@ import logging
 import time
 
 from .game.protocol.client import GameClient
-from .game.services import auth, inventory, servers, soulcatch
+from .game.services import auth, bonfire, inventory, servers, soulcatch
+from . import credentials
 
 log = logging.getLogger("sjsj.worker.executor")
 
@@ -58,7 +59,10 @@ class Executor:
                 if c:
                     return c
                 username = creds.get("username", "")
-                password = creds.get("password", "")
+                # 游戏密码只存执行者本地（总控不保存）；任务里带的密码也即时落盘
+                if creds.get("password"):
+                    credentials.save(username, creds["password"])
+                password = creds.get("password") or credentials.get(username)
                 server_id = int(creds.get("server_id", 1))
                 # 先试缓存 token（token 单次使用，失败后重新获取）
                 token = self._tokens.get(account_id, "") or creds.get("token", "")
@@ -98,6 +102,7 @@ class Executor:
         action = task["action"]
         params = task.get("params") or {}
         creds = task.get("credentials") or {}
+        progress_cb = task.get("_progress_cb")
         logger = auth.TaskLogger(account_id, creds.get("username", ""))
         try:
             if action == "login":
@@ -105,7 +110,9 @@ class Executor:
             if action == "inventory_refresh":
                 return await self._do_inventory(account_id, creds, params, logger)
             if action == "soulcatch":
-                return await self._do_soulcatch(account_id, creds, params, logger)
+                return await self._do_soulcatch(account_id, creds, params, logger, progress_cb)
+            if action == "quiz":
+                return await self._do_quiz(account_id, creds, params, logger)
             return self._failed(logger, f"未知动作 {action}")
         except LoginError as e:
             return self._failed(logger, str(e), extra=e.result)
@@ -149,21 +156,35 @@ class Executor:
                        "extra": f'{{"type":{it.type}}}'} for it in items],
         })
 
-    async def _do_soulcatch(self, account_id, creds, params, logger) -> dict:
+    async def _do_soulcatch(self, account_id, creds, params, logger, progress_cb=None) -> dict:
         soul_id = int(params.get("soul_id", 0))
         catch_type = int(params.get("catch_type", 3))
-        quality_type = int(params.get("quality_type", 2))
-        count = min(int(params.get("count", 1)), 50)
-        interval = float(params.get("interval", 1.0))
+        count = int(params.get("count", 4))
+        interval = float(params.get("interval", 1.5))
         c = await self.ensure_session(account_id, creds, logger)
         self.sessions[account_id] = c
-        results = await soulcatch.catch_loop(c, logger, soul_id, catch_type,
-                                             quality_type, count, interval)
+        results, msg = await soulcatch.run_soulcatch(
+            c, logger, soul_id, count=count, interval=interval,
+            catch_type=catch_type, progress_cb=progress_cb)
         ok = sum(1 for r in results if r.ok)
-        msg = f"完成 {len(results)} 次，成功 {ok} 次"
         logger.log("soulcatch_task", "success" if ok else "warn", msg)
         return self._done(logger, msg, {
             "total": len(results), "ok": ok,
             "details": [{"ok": r.ok, "code": r.code, "message": r.message,
                          "spirit_pri": r.spirit_pri} for r in results],
+        })
+
+    async def _do_quiz(self, account_id, creds, params, logger) -> dict:
+        max_q = min(int(params.get("max_questions", 15)), 50)
+        c = await self.ensure_session(account_id, creds, logger)
+        self.sessions[account_id] = c
+        out = await bonfire.run_quiz(c, logger, max_questions=max_q)
+        status = "success" if out.ok else "warn"
+        msg = out.message
+        logger.log("quiz_task", status, msg)
+        return self._done(logger, msg, {
+            "ok": out.ok,
+            "answered": out.answered, "correct": out.correct,
+            "learned": out.learned, "final_status": out.final_status,
+            "sources": out.source_counts or {},
         })

@@ -7,6 +7,13 @@ data/*
 # 道具模板表是必需静态数据（官方 cfg.data 提取），随仓库提交
 !data/prop_items.json
 !data/catch_souls.json
+!data/bonfire_questions.json
+
+# 执行者本地机密（游戏密码 / 电脑 UUID），绝不入库、绝不提交
+data/credentials.json
+data/worker_id.txt
+# 煮酒答题题库（官方 propBonfireAskAward 提取）
+!data/bonfire_questions.json
 
 # 环境
 .env

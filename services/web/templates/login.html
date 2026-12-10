@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>登录 · 神将世界云管理</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .login-wrap{max-width:420px;margin:12vh auto;padding:24px}
+    .login-wrap h1{font-size:24px;margin:8px 0 20px}
+    .login-wrap label{display:block;margin:14px 0}
+    .login-wrap input{width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
+    .login-wrap .btn{width:100%;margin-top:20px;padding:12px}
+    .login-tip{font-size:12px;color:var(--muted);margin-top:12px}
+  </style>
+</head>
+<body>
+  <div class="login-wrap card">
+    <div class="brand"><span class="brand-mark">SJ</span><span class="brand-name">神将世界云管理</span></div>
+    <h1>登录管理平台</h1>
+    <form id="form">
+      <label>管理服务器地址
+        <input id="manage" placeholder="http://127.0.0.1:8800" value="{{ default_manage }}" required>
+      </label>
+      <label>平台账号 <input id="username" autocomplete="username" value="default" required></label>
+      <label>密码 <input id="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">登 录</button>
+    </form>
+    <div class="login-tip">默认平台账号：default / default（无过期时间）。登录后可绑定执行者电脑。</div>
+    <div id="err" class="login-tip" style="color:#f2635f"></div>
+  </div>
+  <script>
+    document.getElementById('manage').value = localStorage.getItem('sjsj_manage') || document.getElementById('manage').value;
+    document.getElementById('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const manage = document.getElementById('manage').value.trim().replace(/\/+$/, '');
+      localStorage.setItem('sjsj_manage', manage);
+      const r = await fetch('/api/web/login', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({manage_base:manage, username:document.getElementById('username').value.trim(),
+                             password:document.getElementById('password').value})});
+      const j = await r.json();
+      if(j.ok){ location.href = '/'; }
+      else { document.getElementById('err').textContent = j.error || '登录失败'; }
+    });
+  </script>
+</body>
+</html>

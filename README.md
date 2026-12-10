@@ -2,6 +2,8 @@
 
 《神将世界》Web 管理端：**Python 纯网络客户端**（不跑 Flash、不播动画），SQLite 本地存储，清新风格 + 移动端自适应。
 
+> 主界面为**任务控制台**（三栏：账号列表 / 功能列表 / 任务日志），纯协议交互、无需页面操作。
+
 ## 运行环境（本机已存在，无需重建）
 
 | 组件 | 位置 | 说明 |
@@ -47,6 +49,19 @@ $PY -m services.web.main
 
 主库 `data/sjsj_cloud.db` 由总控独占写，Web 只读；`tasks` 表记录 `pending → dispatched → running → done/failed` 全流程。执行者断线后总控自动释放账号绑定，任务保持 pending 等待重分发。
 
+## 平台账号 / 执行者绑定 / 游戏密码
+
+- **首屏登录页**：打开 Web（8765）先进入登录页，填**管理服务器地址**（如 `http://127.0.0.1:8800`）+ 平台账号密码；地址存浏览器 `localStorage`，下次自动带出。
+  - 内置平台账号：`default / default`，**无过期时间**。
+- **JWT + 过期时间**：登录成功由 manage 签 HS256 JWT（含 `exp`），后续 Web → manage 的 HTTP 都带 `Authorization: Bearer`。普通账号默认 7 天；到过期时间后无法使用功能，只能续费（支付功能暂未开发）。
+  - `default` 账号可在控制台「用户管理」创建用户、改任意用户的 `expired_at`（`expired_at=0` 表示永不过期）。
+  - JWT 密钥用环境变量 `SJSJ_JWT_SECRET` 覆盖（部署多机时 Web/manage/worker 需保持一致）。
+- **执行者（电脑）唯一标识**：worker 首次启动自动生成 UUID 写入 `data/worker_id.txt`，注册时上报 manage；控制台「执行者绑定」填该 UUID 即把电脑绑到当前平台账号。
+  - 一个执行者 UUID 只能绑一个平台用户；未绑定的执行者不会收到该用户账号的任务。
+  - 游戏账号可指定 `executor_id`（添加账号时选择），未指定则 manage 自动挑当前用户绑定的空闲执行者。
+  - 总控重启后执行者自动重连并重新申报账号绑定/在线状态，不会丢会话。
+- **游戏密码只存执行者本地**：manage 库**不再保存游戏密码**（`accounts` 表已删除 `password` 列）。添加/修改游戏账号时密码经 manage 内存转发给执行者，落到执行者本机 `data/credentials.json`（权限 600）。登录任务由该执行者用本地密码完成 4399 登录。存量密码已迁移到该文件。
+
 ## 功能
 
 - **账号管理**：添加/删除/备注/选区服（**无需手动填 host/port**，自动从官方 `server.xml` 拉取生产服务器）；设置密码后登录全自动
@@ -55,6 +70,7 @@ $PY -m services.web.main
 - **魂器捕捉**：godcatch 协议 1128/1130/1132，按 soulId/品质/次数执行，结果记日志
 - **背包材料**：1067/join 快照 → **1068** 解析（`readGoodsInfo` 全分支：type 1/2/3/4/5），物品 `t_subType`/数量/格子/类型入库；按官方 cfg.data 模板表自动填**物品名**；已真机验证精确解析 191+ 项
 - **图标缓存**：resId → 本地文件，首次加载后不再重复下载（无资源站时生成 SVG 占位）
+- **煮酒答题**：bonFire 协议 9006/9008 自动答题 15 题。题库来自官方 `propBonfireAskAward`（`data/bonfire_questions.json`，373 题）；正确答案由服务端 9007 `answerIndex` 实时下发，本地知识库（`data/quiz_answers.json`）随每次判题持续学习——已学过的题按知识库答案作答，未学过的随机兜底，无需 AI/页面交互
 - **操作日志**：所有账号操作写入 SQLite `op_logs`
 
 ## 协议依据（来自 sj-source 客户端源码逆向）
@@ -68,6 +84,7 @@ $PY -m services.web.main
 | 背包列表 | 1067→**1068** | 全量物品，每项 `readUTF specId + readGoodsInfo`；1033 仅格子布局(subType+specId) |
 | 游戏服心跳 | 36878 + 36874 | pingTime(无参) + pingStep(4×int32)，每 15s；发空 36874 会被断开 |
 | 登录游戏服 | 523→joinGame 266 | 账号 + gameserToken |
+| 煮酒答题 | 9006→9007 / 9008→9009 | 请求题目数据；提交/开启答题。9007：answerStatus,statusEndTime,questionId,selectAnswerIndex,answerIndex,answerReward,questionIndex；9008：writeInt(param2)+writeInt(param1)，开启(1,0)、答题(0,selected) |
 | 生产服务器列表 | HTTP `server.xml` | `sjsj-client.wanwan4399.com/www_sjsj/resource/cfg/server.xml`，本地缓存 6h，失败用内置兜底 |
 
 线格式：`[uint32 长度][uint16 协议号][业务数据]`，全小端；发送方向业务数据经"减法+异或"滚动混淆（见 `app/protocol/codec.py`）。

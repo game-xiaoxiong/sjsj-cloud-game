@@ -8,7 +8,7 @@ from __future__ import annotations
 import struct
 
 from .codec import build_body
-from ..config import GODCATCH, GOODS, KINGDOM, LOGON
+from ..config import BONFIRE, GODCATCH, GOODS, KINGDOM, LOGON
 
 
 def _u8(v: int) -> bytes:
@@ -74,6 +74,37 @@ def goods_get_info(category: int = 1) -> bytes:
 def goods_request_all() -> bytes:
     """1067 请求所有物品，无参。"""
     return build_body(GOODS["REQUEST_ALL"])
+
+
+# ===========================================================================
+# 煮酒答题 bonFire（newFunc.bonFire.BonFireSend）
+# ===========================================================================
+def bonfire_start() -> bytes:
+    """9008 开启答题：sendBonFireAnswerSelect(0, 1) → writeInt(param2=1) + writeInt(param1=0)。"""
+    return build_body(BONFIRE["ANSWER_SELECT"], _i32(1) + _i32(0))
+
+
+def bonfire_answer(selected: int) -> bytes:
+    """9008 提交答案：sendBonFireAnswerSelect(selected, 0) → writeInt(param2=0) + writeInt(param1=selected)。
+
+    selected: 1~4（A/B/C/D）。
+    """
+    return build_body(BONFIRE["ANSWER_SELECT"], _i32(0) + _i32(selected))
+
+
+def bonfire_answer_data() -> bytes:
+    """9006 请求题目数据 / 下一题（无参）。"""
+    return build_body(BONFIRE["ANSWER_DATA"])
+
+
+def bonfire_cook_drink_reward() -> bytes:
+    """9004 领取品酒奖励（无参）。"""
+    return build_body(BONFIRE["COOK_DRINK_REWARD"])
+
+
+def bonfire_answer_rank() -> bytes:
+    """9010 答题排行（无参）。"""
+    return build_body(BONFIRE["ANSWER_RANK"])
 
 
 # ===========================================================================

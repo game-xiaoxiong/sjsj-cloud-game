@@ -7,9 +7,10 @@ import logging
 
 import websockets
 
-from ..common import (ACTION_LOGIN, MSG_BINDING, MSG_PING, MSG_PONG, MSG_REGISTER,
-                      MSG_REGISTERED, MSG_TASK, MSG_UNBINDING, MSG_TASK_UPDATE,
-                      TASK_RUNNING)
+from ..common import (ACTION_LOGIN, MSG_ACCOUNT_CONFIG, MSG_BINDING, MSG_PING,
+                      MSG_PONG, MSG_REGISTER, MSG_REGISTERED, MSG_TASK,
+                      MSG_UNBINDING, MSG_TASK_UPDATE, TASK_RUNNING)
+from . import credentials
 
 log = logging.getLogger("sjsj.worker.ws")
 
@@ -53,8 +54,23 @@ class MasterLink:
         if mtype == MSG_PING:
             await ws.send(json.dumps({"type": MSG_PONG}))
             return
+        if mtype == MSG_ACCOUNT_CONFIG:
+            # 游戏密码只保存在执行者本地；总控库里没有
+            username = msg.get("username", "")
+            if msg.get("delete"):
+                credentials.remove(username)
+                log.info("删除本地游戏账号凭据 %s", username)
+            elif msg.get("password"):
+                credentials.save(username, msg["password"])
+                log.info("已保存本地游戏账号凭据 %s", username)
+            return
         if mtype == MSG_TASK:
-            asyncio.create_task(self._run_task(msg.get("task") or {}, ws))
+            # 任务里若带密码（总控内存暂存），也即时落盘
+            task = msg.get("task") or {}
+            creds = task.get("credentials") or {}
+            if creds.get("username") and creds.get("password"):
+                credentials.save(creds["username"], creds["password"])
+            asyncio.create_task(self._run_task(task, ws))
             return
         log.debug("总控消息: %s", mtype)
 
@@ -71,6 +87,12 @@ class MasterLink:
 
         await send({"type": MSG_TASK_UPDATE, "task_id": task_id, "status": TASK_RUNNING,
                     "account_id": account_id, "message": "开始执行"})
+        # 任务执行中进度回调：动态刷新 tasks.message（前端每 3s 拉取即可看到变化）
+        async def send_progress(message: str) -> None:
+            await send({"type": MSG_TASK_UPDATE, "task_id": task_id,
+                        "account_id": account_id, "status": TASK_RUNNING,
+                        "message": message})
+        task["_progress_cb"] = send_progress
         had_session = bool(account_id and self.executor.session(account_id))
         # 登录任务一开始就绑定到本执行者：验证码重试需回到同一进程（cookies/captchaId 在内存）
         if account_id and task.get("action") == ACTION_LOGIN:

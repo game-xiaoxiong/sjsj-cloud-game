@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>任务控制台 · 神将世界云管理</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="console">
+    <header class="console-head">
+      <span class="brand-mark">SJ</span>
+      <h1>神将世界 · 任务控制台</h1>
+      <span class="env" id="execEnv">执行者：检测中…</span>
+      <span class="env" id="userEnv">平台账号：…</span>
+      <button class="btn xs ghost" onclick="logout()">退出</button>
+    </header>
+
+    <div class="bind-bar card" style="margin:10px 16px 0;padding:10px 14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <strong>执行者绑定</strong>
+      <span id="boundExec" style="font-size:12px;color:var(--muted)">加载中…</span>
+      <input id="bindId" placeholder="执行者 UUID（见 worker 日志 / data/worker_id.txt）" style="flex:1;min-width:220px">
+      <button class="btn xs primary" onclick="bindExec()">绑定此电脑</button>
+    </div>
+
+    <div id="userPanel" class="bind-bar card" style="display:none;margin:10px 16px 0;padding:10px 14px;gap:10px;flex-wrap:wrap;align-items:center">
+      <strong>用户管理（default）</strong>
+      <span id="userList" style="font-size:12px;color:var(--muted)"></span>
+      <input id="newUser" placeholder="新用户名" style="width:120px">
+      <input id="newPass" type="password" placeholder="密码" style="width:120px">
+      <input id="newDays" type="number" value="7" min="1" title="有效天数" style="width:80px">
+      <button class="btn xs primary" onclick="createUser()">创建用户</button>
+      <input id="renewUser" placeholder="用户名" style="width:120px">
+      <input id="renewDays" type="number" value="30" min="1" title="续费天数" style="width:80px">
+      <button class="btn xs" onclick="renewUser()">续费</button>
+    </div>
+
+    <div class="console-body">
+      <!-- 左：账号列表 -->
+      <section class="panel col-accounts">
+        <div class="panel-head">
+          <h2>账号列表</h2>
+          <button class="btn xs" id="toggleAdd">＋ 添加</button>
+        </div>
+        <div class="acc-add-form" id="addForm" style="display:none">
+          <input id="addUser" placeholder="账号名（4399）">
+          <input id="addPass" type="password" placeholder="密码（仅存执行者本地）">
+          <select id="addExec"><option value="">自动选择执行者</option></select>
+          <div class="acc-add-row">
+            <button class="btn xs primary" id="addOk" style="flex:1">确认添加</button>
+            <button class="btn xs ghost" id="addCancel">取消</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="acc-list" id="accList">
+            <div class="empty">加载账号中…</div>
+          </div>
+        </div>
+        <div class="panel-foot" id="accFoot">共 0 个账号 · 在线 0</div>
+      </section>
+
+      <!-- 中：功能列表 -->
+      <section class="panel col-features">
+        <div class="panel-head">
+          <h2>功能列表</h2>
+          <span class="mini" id="targetAcc">未选择账号</span>
+        </div>
+        <div class="panel-body">
+          <div class="feat-list">
+            <div class="feat">
+              <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#3fae8a">登</span>登录游戏服</span></div>
+              <div class="feat-desc">4399 登录 + 建立并保持游戏服长连接会话</div>
+              <button class="feat-btn" onclick="runAction('login')">登录</button>
+            </div>
+
+            <div class="feat">
+              <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#5aa9e6">包</span>刷新背包</span></div>
+              <div class="feat-desc">1067/1068 读取全部背包材料并落库</div>
+              <button class="feat-btn ghost" onclick="runAction('inventory_refresh')">刷新背包</button>
+            </div>
+
+            <div class="feat">
+              <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#f0a04b">魂</span>魂器捕捉</span></div>
+              <div class="feat-desc">指定神器，每轮 60 秒窗口内连续抓满（27 个器灵/轮）</div>
+              <div class="feat-params">
+                <label>神器/武魂
+                  <select id="scSoul">
+                    {% for s in soul_options %}<option value="{{ s.value }}">{{ s.label }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>轮数 <input id="scCount" type="number" value="4" min="0" max="20" title="0=直到灵力耗尽"></label>
+                <label>间隔(秒) <input id="scInterval" type="number" value="1.5" step="0.5" min="0.3"></label>
+              </div>
+              <button class="feat-btn ghost" onclick="runSoulcatch()">开始捕捉</button>
+            </div>
+
+            <div class="feat">
+              <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#a98ee6">答</span>煮酒答题</span></div>
+              <div class="feat-desc">bonFire 9006/9008 自动答题 15 题（本地库命中 + 随机兜底 + 学习）</div>
+              <button class="feat-btn" onclick="runAction('quiz')">开始答题</button>
+            </div>
+          </div>
+        </div>
+        <div class="panel-foot">提示：先在最左侧选中一个账号，再点击功能执行</div>
+      </section>
+
+      <!-- 右：任务日志 -->
+      <section class="panel col-logs">
+        <div class="panel-head">
+          <h2>任务日志</h2>
+          <span class="mini">自动刷新 3s</span>
+        </div>
+        <div class="panel-body">
+          <div class="log-feed" id="logFeed">
+            <div class="empty">暂无任务日志</div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+  <script>
+    // ===== 状态 =====
+    let accounts = [];
+    let selectedId = null;
+
+    const ACTION_LABEL = {login:'登录游戏服', inventory_refresh:'刷新背包', soulcatch:'魂器捕捉', quiz:'煮酒答题'};
+    const STATUS_LABEL = {pending:'等待执行', dispatched:'已分发', running:'执行中', done:'完成', failed:'失败'};
+    const STATUS_CLS = {done:'success', failed:'danger', running:'info', dispatched:'info', pending:'warn'};
+
+    // ===== 账号列表 =====
+    async function loadAccounts(){
+      try {
+        const j = await (await fetch('/api/accounts')).json();
+        accounts = (j.accounts || []);
+        renderAccounts();
+      } catch(e){}
+    }
+    function renderAccounts(){
+      const box = document.getElementById('accList');
+      if(!accounts.length){ box.innerHTML = '<div class="empty">暂无账号，点右上角添加</div>'; }
+      else {
+        box.innerHTML = accounts.map(a => {
+          const st = a.status || 'idle';
+          const cls = st === 'online' ? 'online' : (st === 'error' ? 'error' : 'idle');
+          const sel = Number(a.id) === selectedId ? ' selected' : '';
+          return `<div class="acc-item${sel}" data-id="${a.id}" onclick="selectAcc(${a.id})">
+            <span class="dot ${cls}"></span>
+            <div class="acc-main">
+              <div class="acc-name">${esc(a.username)}</div>
+              <div class="acc-meta">${st === 'online' ? '在线' : (st === 'error' ? '异常' : '离线')}${a.remark ? ' · ' + esc(a.remark) : ''}</div>
+            </div>
+            <button class="acc-del" title="删除" onclick="event.stopPropagation();delAcc(${a.id})">✕</button>
+          </div>`;
+        }).join('');
+      }
+      const online = accounts.filter(a => a.status === 'online').length;
+      document.getElementById('accFoot').textContent = `共 ${accounts.length} 个账号 · 在线 ${online}`;
+      const t = document.getElementById('targetAcc');
+      const sel = accounts.find(a => Number(a.id) === selectedId);
+      t.textContent = sel ? `${sel.username}（${sel.status === 'online' ? '在线' : (sel.status === 'error' ? '异常' : '离线')}）` : '未选择账号';
+    }
+    function selectAcc(id){ selectedId = Number(id); renderAccounts(); }
+
+    // ===== 账号增删 =====
+    document.getElementById('toggleAdd').addEventListener('click', () => {
+      document.getElementById('addForm').style.display = 'block';
+      document.getElementById('addUser').focus();
+    });
+    document.getElementById('addCancel').addEventListener('click', () => {
+      document.getElementById('addForm').style.display = 'none';
+    });
+    document.getElementById('addOk').addEventListener('click', async () => {
+      const username = document.getElementById('addUser').value.trim();
+      const password = document.getElementById('addPass').value;
+      if(!username) return toast('请输入账号名');
+      const r = await fetch('/api/accounts', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({username, password, remark:'', server_id:1,
+                             executor_id:document.getElementById('addExec').value})});
+      const j = await r.json();
+      if(j.ok){ toast('账号已添加'); document.getElementById('addForm').style.display='none';
+        document.getElementById('addUser').value=''; document.getElementById('addPass').value='';
+        loadAccounts(); }
+      else toast('添加失败：' + (j.error||''));
+    });
+    async function delAcc(id){
+      if(!confirm('确认删除该账号？')) return;
+      await fetch(`/api/accounts/${id}/delete`, {method:'POST'});
+      if(selectedId === id) selectedId = null;
+      toast('已删除'); loadAccounts();
+    }
+
+    // ===== 功能执行 =====
+    function requireAccount(){
+      if(!selectedId){ toast('请先在最左侧选择一个账号'); return false; }
+      return true;
+    }
+    async function runAction(action){
+      if(!requireAccount()) return;
+      const url = action === 'login' ? `/api/accounts/${selectedId}/login`
+        : action === 'inventory_refresh' ? `/api/accounts/${selectedId}/inventory/refresh`
+        : `/api/accounts/${selectedId}/quiz`;
+      toast(`${ACTION_LABEL[action]} 任务已提交…`);
+      try {
+        const task = await runTask(url, {});
+        toast(`${ACTION_LABEL[action]} ${task.status === 'done' ? '完成' : '失败'}：${task.message || ''}`);
+        loadTasks();
+      } catch(err){ toast(err.message); }
+    }
+    async function runSoulcatch(){
+      if(!requireAccount()) return;
+      const body = {
+        soul_id: Number(document.getElementById('scSoul').value),
+        count: Number(document.getElementById('scCount').value),
+        interval: Number(document.getElementById('scInterval').value)
+      };
+      toast('魂器捕捉任务已提交…');
+      try {
+        const task = await runTask(`/api/accounts/${selectedId}/soulcatch`, body);
+        const res = task._result || {};
+        toast(task.status === 'done' ? `捕捉完成：共 ${res.total||0} 次，成功 ${res.ok||0} 次` : '失败：' + (task.message||''));
+        loadTasks();
+      } catch(err){ toast(err.message); }
+    }
+
+    // ===== 任务日志 =====
+    async function loadTasks(){
+      try {
+        const j = await (await fetch('/api/tasks?limit=60')).json();
+        const tasks = j.tasks || [];
+        renderTasks(tasks);
+      } catch(e){}
+    }
+    function renderTasks(tasks){
+      const box = document.getElementById('logFeed');
+      if(!tasks.length){ box.innerHTML = '<div class="empty">暂无任务日志</div>'; return; }
+      box.innerHTML = tasks.map(t => {
+        const ts = fmtTime(t.created_at || t.updated_at);
+        const fn = ACTION_LABEL[t.action] || t.action;
+        const st = STATUS_LABEL[t.status] || t.status;
+        const cls = STATUS_CLS[t.status] || 'info';
+        const res = t.message || '（无结果说明）';
+        return `<div class="log-entry">
+          <div class="log-line1">
+            <span class="log-ts">${ts}</span>
+            <span class="log-fn">进行了<b>${fn}</b></span>
+            <span class="badge ${cls}">${st}</span>
+          </div>
+          <div class="log-res">${esc(res)}</div>
+        </div>`;
+      }).join('');
+    }
+    function fmtTime(s){
+      // "YYYY-MM-DD HH:MM:SS" → "YYYY年MM月DD日 HH时MM分SS秒"
+      if(!s) return '';
+      const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+      if(!m) return esc(s);
+      return `${m[1]}年${m[2]}月${m[3]}日 ${m[4]}时${m[5]}分${m[6]}秒`;
+    }
+    function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+    // ===== 执行者状态 =====
+    async function loadStatus(){
+      try {
+        const j = await (await fetch('/api/status')).json();
+        const exes = j.executors || [];
+        document.getElementById('execEnv').textContent = exes.length ? `执行者在线：${exes.length} 个` : '执行者：无在线（任务将排队）';
+        const sel = document.getElementById('addExec');
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">自动选择执行者</option>' + exes.map(e =>
+          `<option value="${esc(e.executor_id)}">${esc(e.name || e.executor_id)} · ${esc(e.owner || '未绑定')}</option>`).join('');
+        sel.value = cur;
+      } catch(e){
+        document.getElementById('execEnv').textContent = '执行者：总控不可达';
+      }
+    }
+
+    // ===== 平台账号 / 执行者绑定 =====
+    async function loadMe(){
+      try {
+        const j = await (await fetch('/api/web/me')).json();
+        document.getElementById('userEnv').textContent = j.ok
+          ? `平台账号：${j.username}${j.expired_at ? '' : '（永久有效）'}`
+          : '平台账号：未登录';
+        if(j.ok && j.is_default){
+          document.getElementById('userPanel').style.display = 'flex';
+          loadUsers();
+        }
+        if(!j.ok){ location.href='/login'; }
+      } catch(e){}
+    }
+    async function loadBindings(){
+      try {
+        const j = await (await fetch('/api/executors')).json();
+        const ids = (j.executors || []).map(e => e.executor_id);
+        document.getElementById('boundExec').textContent = ids.length
+          ? '已绑定：' + ids.join('、') : '尚未绑定执行者';
+      } catch(e){}
+    }
+    async function bindExec(){
+      const id = document.getElementById('bindId').value.trim();
+      if(!id) return alert('请输入执行者 UUID');
+      const r = await fetch('/api/executors/bind', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({executor_id:id})});
+      const j = await r.json();
+      alert(j.ok ? '绑定成功' : ('绑定失败：' + (j.error || '')));
+      if(j.ok){ document.getElementById('bindId').value=''; loadBindings(); }
+    }
+    async function logout(){
+      await fetch('/api/web/logout', {method:'POST'});
+      location.href = '/login';
+    }
+    async function loadUsers(){
+      try {
+        const j = await (await fetch('/api/users')).json();
+        document.getElementById('userList').textContent = (j.users || []).map(u =>
+          `${u.username}${u.is_default ? '(默认)' : (u.expired_at ? '·至' + new Date(u.expired_at*1000).toLocaleDateString() : '·永久')}`
+        ).join('、');
+      } catch(e){}
+    }
+    async function createUser(){
+      const username = document.getElementById('newUser').value.trim();
+      const password = document.getElementById('newPass').value;
+      const days = Number(document.getElementById('newDays').value || 7);
+      if(!username || !password) return alert('请填写用户名和密码');
+      const j = await (await fetch('/api/users', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({username, password, expired_at: Math.floor(Date.now()/1000) + days*86400})})).json();
+      alert(j.ok ? '用户已创建' : ('失败：' + (j.error||'')));
+      if(j.ok){ document.getElementById('newUser').value=''; document.getElementById('newPass').value=''; loadUsers(); }
+    }
+    async function renewUser(){
+      const username = document.getElementById('renewUser').value.trim();
+      const days = Number(document.getElementById('renewDays').value || 30);
+      if(!username) return alert('请填写用户名');
+      const j = await (await fetch(`/api/users/${username}/expire`, {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expired_at: Math.floor(Date.now()/1000) + days*86400})})).json();
+      alert(j.ok ? '已续费' : ('失败：' + (j.error||'')));
+      if(j.ok) loadUsers();
+    }
+
+    // ===== 启动 =====
+    (function init(){
+      loadMe(); loadBindings(); loadAccounts(); loadTasks(); loadStatus();
+      setInterval(loadAccounts, 3000);
+      setInterval(loadTasks, 3000);
+      setInterval(loadStatus, 8000);
+    })();
+  </script>
+</body>
+</html>

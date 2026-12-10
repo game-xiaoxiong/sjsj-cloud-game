@@ -1,4 +1,4 @@
-"""总控数据库层：账号/日志/背包/任务（主库，总控独占写，Web 共享只读）。"""
+"""总控数据库层：平台用户/执行者绑定/账号/日志/背包/任务（主库，总控独占写，Web 共享只读）。"""
 from __future__ import annotations
 
 import logging
@@ -11,22 +11,46 @@ from . import config
 log = logging.getLogger("sjsj.master.db")
 
 SCHEMA = """
--- 账号
+-- 平台用户（JWT 认证；default 无过期时间）
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT NOT NULL UNIQUE,
+    password_salt BLOB NOT NULL,
+    password_hash BLOB NOT NULL,
+    expired_at    INTEGER NOT NULL DEFAULT 0,    -- 0 = 永不过期；否则 Unix 秒
+    is_default    INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- 执行者（电脑）与平台账号绑定：一个执行者 UUID 只绑一个用户
+CREATE TABLE IF NOT EXISTS executor_bindings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    executor_id TEXT NOT NULL UNIQUE,
+    username    TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_execbind_username ON executor_bindings(username);
+
+-- 游戏账号（worker 侧存密码；manage 只存 username/remark/server_id/owner/executor_id）
 CREATE TABLE IF NOT EXISTS accounts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    username      TEXT NOT NULL,                 -- 4399 账号/用户名
-    password      TEXT,                          -- 密码（本地明文，注意安全）
-    remark        TEXT,                          -- 备注
-    server_id     INTEGER NOT NULL DEFAULT 1,    -- 区服 id（host/port 由 server.xml 自动解析）
-    gameser_token TEXT,                          -- 进游戏服 token（登录后缓存）
+    username      TEXT NOT NULL,
+    remark        TEXT,
+    server_id     INTEGER NOT NULL DEFAULT 1,
+    gameser_token TEXT,
     player_id     INTEGER,
     player_name   TEXT,
+    owner         TEXT NOT NULL DEFAULT 'default',
+    executor_id   TEXT,
     enabled       INTEGER NOT NULL DEFAULT 1,
-    status        TEXT NOT NULL DEFAULT 'idle',  -- idle/online/error
+    status        TEXT NOT NULL DEFAULT 'idle',
     last_error    TEXT,
     created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+CREATE INDEX IF NOT EXISTS idx_accounts_owner ON accounts(owner);
+CREATE INDEX IF NOT EXISTS idx_accounts_executor ON accounts(executor_id);
 
 -- 操作日志
 CREATE TABLE IF NOT EXISTS op_logs (
@@ -59,7 +83,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
 );
 CREATE INDEX IF NOT EXISTS idx_inv_account ON inventory_items(account_id);
 
--- 图标缓存登记
+-- 图标缓存登记（Web 侧维护）
 CREATE TABLE IF NOT EXISTS icon_cache (
     res_id      INTEGER PRIMARY KEY,
     item_id     INTEGER,
@@ -71,20 +95,22 @@ CREATE TABLE IF NOT EXISTS icon_cache (
     created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
--- 任务表（三服务架构核心）
+-- 任务表
 CREATE TABLE IF NOT EXISTS tasks (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id  INTEGER NOT NULL,
-    action      TEXT NOT NULL,                 -- login / inventory_refresh / soulcatch
-    params      TEXT,                          -- 任务参数 JSON
-    status      TEXT NOT NULL DEFAULT 'pending',  -- pending/dispatched/running/done/failed
-    executor_id TEXT,                          -- 分发到的执行者
-    message     TEXT,                          -- 执行者回传的说明
-    result      TEXT,                          -- 执行结果 JSON
-    created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    INTEGER NOT NULL,
+    action        TEXT NOT NULL,
+    params        TEXT,
+    status        TEXT NOT NULL DEFAULT 'pending',
+    executor_id   TEXT,
+    owner         TEXT NOT NULL DEFAULT '',
+    message       TEXT,
+    result        TEXT,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_account ON tasks(account_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 """
 

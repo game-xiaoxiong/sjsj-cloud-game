@@ -50,6 +50,30 @@ LOGON = {
     "PING": 36874, "PING_TIME": 36878, "SWITCH_RET": 292,
 }
 
+# 煮酒答题 bonFire（newFunc.bonFire.BonFireSend / BonFireCallback）
+BONFIRE = {
+    "STATUS": 9002,            # S->C 活动开启状态：status, rewardCount
+    "COOK_DRINK_PROGRESS": 9003,  # S->C 品酒进度：progress, rewardStatus, rewardTime
+    "COOK_DRINK_REWARD": 9004,    # C->S 领取品酒奖励
+    "COOK_DRINK_REWARD_RET": 9005,  # S->C result, rewardCount
+    "ANSWER_DATA": 9006,       # C->S 请求题目数据/下一题（无参）
+    "ANSWER_DATA_RET": 9007,   # S->C answerStatus,statusEndTime,questionId,selectAnswerIndex,answerIndex,answerReward,questionIndex
+    "ANSWER_SELECT": 9008,     # C->S 提交/开启答题：writeInt(param2) + writeInt(param1)
+    "QUESTION_ANSWER_RET": 9009,  # S->C result, ?, selectAnswerIndex
+    "ANSWER_RANK": 9010,       # C->S 答题排行
+    "ANSWER_RANK_RET": 9011,   # S->C
+    "TOAST_DATA": 9012,        # C->S 敬酒数据
+    "TOAST_DATA_RET": 9013,    # S->C
+    "TOAST_REWARD": 9014,      # C->S 领取敬酒奖励
+    "TOAST_REWARD_RET": 9015,  # S->C
+    "TOAST": 9016,             # C->S 敬酒
+    "TOAST_RET": 9017,         # S->C
+}
+# 煮酒答题状态（answerStatus）
+BONFIRE_ANS_ANSWERING = 1   # 正在答题（可提交）
+BONFIRE_ANS_WAIT_NEXT = 2   # 已答，等待下一题
+BONFIRE_ANS_DONE = 3        # 15 题全部完成
+
 # 官方服务器列表
 SERVER_XML_URL = "http://sjsj-client.wanwan4399.com/www_sjsj/resource/cfg/server.xml"
 SERVER_CACHE_FILE = DATA_DIR / "servers.json"

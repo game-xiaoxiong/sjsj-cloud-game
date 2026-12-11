@@ -127,6 +127,11 @@ async def init_db() -> None:
     try:
         await db.executescript(SCHEMA)
         await db.commit()
+        # 安全：主库含 gameser_token 等敏感字段，收紧为仅属主可读写
+        try:
+            config.DB_PATH.chmod(0o600)
+        except Exception as e:  # noqa: BLE001
+            log.warning("无法收紧数据库文件权限: %s", e)
         log.info("数据库已初始化: %s", config.DB_PATH)
     finally:
         await db.close()

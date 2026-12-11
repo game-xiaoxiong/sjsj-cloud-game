@@ -40,7 +40,17 @@ GOODS_CATEGORY = {1: "backpack", 2: "equipment", 5: "fashion", 6: "treasure"}
 # 城池 kingdom
 KINGDOM = {
     "RETRIVE_PRODUCT": 30472, "RETRIVE_PRODUCT_RET": 30473,
+    "SET_PROD": 30470, "SET_PROD_RET": 30471,
     "ALL_DATA": 30466, "ALL_DATA_RET": 30467, "RES_DATA": 30474,
+    "LEVEL_UP": 30468, "LEVEL_UP_RET": 30469,
+}
+
+# 异兽营孵蛋 animalCamp
+ANIMAL_CAMP = {
+    "BAG_ALL": 1180, "BAG_ALL_RET": 1181,
+    "SET_PROD": 30600, "SET_PROD_RET": 30601,
+    "RETRIVE": 30602, "RETRIVE_RET": 30603,
+    "REDUCE_TIME": 30604, "REDUCE_TIME_RET": 30605,
 }
 
 # 登录 logon

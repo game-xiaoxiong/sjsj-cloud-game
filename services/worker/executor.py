@@ -10,7 +10,7 @@ import logging
 import time
 
 from .game.protocol.client import GameClient
-from .game.services import auth, bonfire, inventory, servers, soulcatch
+from .game.services import auth, bonfire, inventory, kingdom_auto, servers, soulcatch
 from . import credentials
 
 log = logging.getLogger("sjsj.worker.executor")
@@ -113,6 +113,8 @@ class Executor:
                 return await self._do_soulcatch(account_id, creds, params, logger, progress_cb)
             if action == "quiz":
                 return await self._do_quiz(account_id, creds, params, logger)
+            if action == "kingdom_auto":
+                return await self._do_kingdom_auto(account_id, creds, params, logger, progress_cb)
             return self._failed(logger, f"未知动作 {action}")
         except LoginError as e:
             return self._failed(logger, str(e), extra=e.result)
@@ -173,6 +175,24 @@ class Executor:
             "details": [{"ok": r.ok, "code": r.code, "message": r.message,
                          "spirit_pri": r.spirit_pri} for r in results],
         })
+
+    async def _do_kingdom_auto(self, account_id, creds, params, logger, progress_cb=None) -> dict:
+        collect = bool(params.get("collect", True))
+        hatch = bool(params.get("hatch", True))
+        max_rounds = int(params.get("max_rounds", 0))
+        max_duration = float(params.get("max_duration", 0))
+        min_interval = float(params.get("min_interval", 3.0))
+        player_id = int(params.get("player_id", 0))
+        c = await self.ensure_session(account_id, creds, logger)
+        self.sessions[account_id] = c
+        out = await kingdom_auto.run_kingdom_auto(
+            c, logger, collect=collect, hatch=hatch,
+            max_rounds=max_rounds, max_duration=max_duration,
+            min_interval=min_interval, player_id=player_id,
+            progress_cb=progress_cb)
+        ok = out["collected"] > 0 or out["opened"] > 0 or out["hatched"] > 0
+        logger.log("kingdom_auto_task", "success" if ok else "warn", out["summary"])
+        return self._done(logger, out["summary"], out)
 
     async def _do_quiz(self, account_id, creds, params, logger) -> dict:
         max_q = min(int(params.get("max_questions", 15)), 50)

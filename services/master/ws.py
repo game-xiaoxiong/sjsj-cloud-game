@@ -1,12 +1,13 @@
 """总控 WebSocket 端点：执行者接入。"""
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from ..common import MSG_REGISTER, MSG_REGISTERED
+from ..common import MSG_REGISTER, MSG_REGISTERED, WORKER_TOKEN
 from .scheduler import scheduler
 
 log = logging.getLogger("sjsj.master.ws")
@@ -22,7 +23,13 @@ async def ws_endpoint(ws: WebSocket) -> None:
         msg = json.loads(raw)
         if msg.get("type") != MSG_REGISTER:
             await ws.send_text(json.dumps({"type": "error", "message": "先发送 register"}))
-            await ws.close()
+            await ws.close(1008, "register first")
+            return
+        # 认证：必须携带与 master 一致的 worker token，否则拒绝连接
+        if not hmac.compare_digest(str(msg.get("token", "")), WORKER_TOKEN):
+            log.warning("拒绝未授权执行者连接 %s（token 缺失/错误）", ws.client)
+            await ws.send_text(json.dumps({"type": "error", "message": "unauthorized"}))
+            await ws.close(1008, "unauthorized")
             return
         executor_id = msg.get("executor_id") or f"exec-{id(ws):x}"
         conn = await scheduler.register(ws, executor_id, msg.get("name", ""))

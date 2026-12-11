@@ -114,9 +114,11 @@ class Scheduler:
 
     def _pick_executor(self, owner: str | None,
                        preferred: str | None = None) -> ExecutorConn | None:
-        online = [c for c in self.online_executors()
-                  if not owner or c.owner in (owner, None)
-                  or (not c.owner)]
+        # 安全：执行者必须已绑定到任务 owner；未绑定（owner=None）不可接任何任务，
+        # 否则任何连接者都能领取带明文密码的任务。
+        if not owner:
+            return None
+        online = [c for c in self.online_executors() if c.owner == owner]
         if not online:
             return None
         if preferred:
@@ -136,9 +138,15 @@ class Scheduler:
         """
         conn = None
         if executor_id:
-            conn = self.executors.get(executor_id)
+            candidate = self.executors.get(executor_id)
+            if candidate and (not owner or candidate.owner == owner):
+                conn = candidate
         if not conn:
-            conn = self.bound_executor(account_id) or self._pick_executor(owner, executor_id)
+            bound = self.bound_executor(account_id)
+            if bound and (not owner or bound.owner == owner):
+                conn = bound
+        if not conn:
+            conn = self._pick_executor(owner, executor_id)
         if not conn:
             log.info("无在线执行者，账号 %s 密码暂存总控内存，待任务下发", account_id)
             return False
@@ -165,8 +173,11 @@ class Scheduler:
         """
         owner = task.get("owner") or None
         preferred = task.get("preferred_executor") or None
-        conn = self.bound_executor(task["account_id"]) or \
-            self._pick_executor(owner, preferred)
+        conn = self.bound_executor(task["account_id"])
+        if conn and owner and conn.owner != owner:  # 防串号：绑定执行者归属必须匹配
+            conn = None
+        if not conn:
+            conn = self._pick_executor(owner, preferred)
         if not conn:
             log.info("无可用执行者（owner=%s），任务 %s 保持 pending",
                      owner, task["id"])
@@ -205,6 +216,13 @@ class Scheduler:
             return
         if mtype == MSG_BINDING:
             account_id = int(msg.get("account_id", 0))
+            conn = self.executors.get(executor_id)
+            row = await db.fetch_one("SELECT owner FROM accounts WHERE id=?", (account_id,))
+            # 防越权：执行者必须已绑定平台用户，且账号归属与该用户一致
+            if not conn or not conn.owner or not row or row["owner"] != conn.owner:
+                log.warning("拒绝执行者 %s 绑定账号 %s（归属不匹配/执行者未绑定用户）",
+                            executor_id, account_id)
+                return
             await self.bind(account_id, executor_id)
             await db.execute(
                 "UPDATE accounts SET status='online', last_error=NULL, "

@@ -203,6 +203,8 @@ input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(63,
 .feat-params{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
 .feat-params label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--ink2)}
 .feat-params select,.feat-params input{padding:7px 9px;font-size:12px}
+.feat-params .kc-check{flex-direction:row;align-items:center;gap:6px}
+.feat-params .kc-check input[type=checkbox]{width:16px;height:16px;accent-color:var(--brand)}
 .feat-btn{width:100%;padding:9px 12px;border-radius:10px;border:1px solid transparent;background:linear-gradient(135deg,var(--brand),#54c39e);color:#fff;font-size:13px;font-weight:700;cursor:pointer;transition:.18s}
 .feat-btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
 .feat-btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
@@ -219,12 +221,55 @@ input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(63,
 .log-ts b{color:var(--ink);font-weight:600}
 .log-fn b{color:var(--ink)}
 
-/* ===== 移动端 ===== */
+/* ===== 移动端：日志优先 ===== */
 @media (max-width:900px){
-  .console-body{grid-template-columns:1fr;padding:12px}
-  .panel{min-height:auto}
-  .col-logs{min-height:50vh}
+  /* 顶部精简：隐藏环境状态，按钮加大触摸区 */
+  .console-head{height:auto;min-height:52px;padding:8px 12px;flex-wrap:wrap;gap:8px;order:-2}
+  .console-head h1{font-size:14px}
+  .console-head .env{display:none}
+  .console-head .btn{padding:8px 14px;font-size:13px}
+
+  /* 绑定/用户管理栏紧凑 */
+  .bind-bar{margin:8px 10px 0!important;padding:8px 10px!important}
+  .bind-bar input{min-width:0!important}
+  #bindId{flex:1 1 100%!important}
+  #userPanel input{width:auto!important;flex:1 1 90px!important}
+
+  /* 单列布局；任务日志排最前（核心视图）。绑定/用户管理栏放到最后 */
+  .console-body{grid-template-columns:1fr;padding:10px;gap:10px;order:-1}
+  .bind-bar{order:1}
+  .col-logs{order:-1}
+  .col-logs .panel-body{padding:6px 10px}
+  .log-head-right{display:flex;align-items:center;gap:8px}
+  .log-quick{display:inline-flex;gap:6px}
+  .log-quick .btn{padding:6px 12px;font-size:12px}
+
+  /* 日志条目：手机端强化可读性，突出功能与结果 */
+  .log-entry{padding:10px 8px}
+  .log-line1{gap:6px}
+  .log-ts{font-size:10px}
+  .log-fn{font-size:12px}
+  .log-res{font-size:13px;color:var(--ink);background:#f4faf7;border-radius:8px;padding:7px 9px;margin-top:5px}
+  .log-entry.live .log-res{background:#e8f7ef;border-left:3px solid var(--brand)}
+  .log-entry.live .badge{box-shadow:0 0 0 3px rgba(47,150,117,.15)}
+
+  /* 账号列表/功能区在日志之后，适度限高避免长页面 */
+  .col-accounts .panel-body{max-height:180px}
+  .col-features .panel-body{max-height:none}
+  .feat{padding:10px 12px}
+  .feat-btn{padding:12px 14px;font-size:14px}   /* ≥44px 触摸目标 */
+  .feat-params select,.feat-params input{padding:10px;font-size:14px}
 }
+@media (max-width:600px){
+  .console-head h1{font-size:13px}
+  .bind-bar strong{width:100%}
+  .log-head-right .mini{display:none}
+  .login-wrap{margin:5vh auto;padding:18px}
+  .login-wrap h1{font-size:21px}
+  .login-wrap input{padding:14px;font-size:16px} /* 防 iOS 缩放 */
+  .login-wrap .btn{padding:14px;font-size:16px}
+}
+/* 旧单页路由（accounts/inventory/soulcatch/logs）的侧边栏响应式 */
 @media (max-width:760px){
   .menu-toggle{display:block}
   .sidebar{position:fixed;left:0;top:60px;bottom:0;width:230px;transform:translateX(-100%);

@@ -95,6 +95,19 @@
             </div>
 
             <div class="feat">
+              <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#6b9bd2">城</span>城池自动维护</span></div>
+              <div class="feat-desc">按最大结束时间自动收石料/肉 + 开蛋孵蛋</div>
+              <div class="feat-params">
+                <label class="kc-check"><input id="kcCollect" type="checkbox" checked> 采集石料/肉</label>
+                <label class="kc-check"><input id="kcHatch" type="checkbox" checked> 异兽孵蛋</label>
+                <label>轮数 <input id="kcRounds" type="number" value="0" min="0" max="10000" title="0=不限"></label>
+                <label>时长(秒) <input id="kcDuration" type="number" value="0" min="0" title="0=不限"></label>
+                <label>间隔(秒) <input id="kcInterval" type="number" value="3" min="1" step="1"></label>
+              </div>
+              <button class="feat-btn ghost" onclick="runKingdomAuto()">开启维护</button>
+            </div>
+
+            <div class="feat">
               <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#a98ee6">答</span>煮酒答题</span></div>
               <div class="feat-desc">bonFire 9006/9008 自动答题 15 题（本地库命中 + 随机兜底 + 学习）</div>
               <button class="feat-btn" onclick="runAction('quiz')">开始答题</button>
@@ -108,7 +121,13 @@
       <section class="panel col-logs">
         <div class="panel-head">
           <h2>任务日志</h2>
-          <span class="mini">自动刷新 3s</span>
+          <div class="log-head-right">
+            <span class="mini">自动刷新 3s</span>
+            <span class="log-quick">
+              <button class="btn xs ghost" onclick="scrollToPanel('.col-accounts')">账号</button>
+              <button class="btn xs ghost" onclick="scrollToPanel('.col-features')">功能</button>
+            </span>
+          </div>
         </div>
         <div class="panel-body">
           <div class="log-feed" id="logFeed">
@@ -126,9 +145,17 @@
     let accounts = [];
     let selectedId = null;
 
-    const ACTION_LABEL = {login:'登录游戏服', inventory_refresh:'刷新背包', soulcatch:'魂器捕捉', quiz:'煮酒答题'};
+    const ACTION_LABEL = {login:'登录游戏服', inventory_refresh:'刷新背包', soulcatch:'魂器捕捉', quiz:'煮酒答题', kingdom_auto:'城池维护'};
     const STATUS_LABEL = {pending:'等待执行', dispatched:'已分发', running:'执行中', done:'完成', failed:'失败'};
     const STATUS_CLS = {done:'success', failed:'danger', running:'info', dispatched:'info', pending:'warn'};
+
+    // ===== 手机端视图切换：日志优先，执行后自动回到日志 =====
+    function isMobile(){ return window.innerWidth <= 900; }
+    function scrollToPanel(sel){
+      if(!isMobile()) return;
+      const el = document.querySelector(sel);
+      if(el) setTimeout(() => el.scrollIntoView({behavior:'smooth', block:'start'}), 80);
+    }
 
     // ===== 账号列表 =====
     async function loadAccounts(){
@@ -162,7 +189,7 @@
       const sel = accounts.find(a => Number(a.id) === selectedId);
       t.textContent = sel ? `${sel.username}（${sel.status === 'online' ? '在线' : (sel.status === 'error' ? '异常' : '离线')}）` : '未选择账号';
     }
-    function selectAcc(id){ selectedId = Number(id); renderAccounts(); }
+    function selectAcc(id){ selectedId = Number(id); renderAccounts(); scrollToPanel('.col-features'); }
 
     // ===== 账号增删 =====
     document.getElementById('toggleAdd').addEventListener('click', () => {
@@ -203,6 +230,7 @@
         : action === 'inventory_refresh' ? `/api/accounts/${selectedId}/inventory/refresh`
         : `/api/accounts/${selectedId}/quiz`;
       toast(`${ACTION_LABEL[action]} 任务已提交…`);
+      scrollToPanel('.col-logs');   // 手机端：立即回到日志看动态进度
       try {
         const task = await runTask(url, {});
         toast(`${ACTION_LABEL[action]} ${task.status === 'done' ? '完成' : '失败'}：${task.message || ''}`);
@@ -217,10 +245,32 @@
         interval: Number(document.getElementById('scInterval').value)
       };
       toast('魂器捕捉任务已提交…');
+      scrollToPanel('.col-logs');   // 手机端：立即回到日志看动态进度
       try {
         const task = await runTask(`/api/accounts/${selectedId}/soulcatch`, body);
         const res = task._result || {};
         toast(task.status === 'done' ? `捕捉完成：共 ${res.total||0} 次，成功 ${res.ok||0} 次` : '失败：' + (task.message||''));
+        loadTasks();
+      } catch(err){ toast(err.message); }
+    }
+
+    async function runKingdomAuto(){
+      if(!requireAccount()) return;
+      const body = {
+        collect: document.getElementById('kcCollect').checked,
+        hatch: document.getElementById('kcHatch').checked,
+        max_rounds: Number(document.getElementById('kcRounds').value),
+        max_duration: Number(document.getElementById('kcDuration').value),
+        min_interval: Number(document.getElementById('kcInterval').value)
+      };
+      toast('城池自动维护已提交…');
+      scrollToPanel('.col-logs');
+      try {
+        const task = await runTask(`/api/accounts/${selectedId}/kingdom/auto`, body);
+        const res = task._result || {};
+        toast(task.status === 'done'
+          ? `维护完成：收取${res.collected||0} 开蛋${res.opened||0} 孵蛋${res.hatched||0}`
+          : '失败：' + (task.message||''));
         loadTasks();
       } catch(err){ toast(err.message); }
     }
@@ -242,7 +292,8 @@
         const st = STATUS_LABEL[t.status] || t.status;
         const cls = STATUS_CLS[t.status] || 'info';
         const res = t.message || '（无结果说明）';
-        return `<div class="log-entry">
+        const live = t.status === 'running' || res.indexOf('[魂器捕捉]') >= 0;
+        return `<div class="log-entry${live ? ' live' : ''}">
           <div class="log-line1">
             <span class="log-ts">${ts}</span>
             <span class="log-fn">进行了<b>${fn}</b></span>

@@ -257,6 +257,29 @@ async def api_quiz(account_id: int, request: Request):
     return JSONResponse(r, status_code=200 if r.get("ok") else 400)
 
 
+@router.post("/api/accounts/{account_id}/kingdom/auto")
+async def api_kingdom_auto(account_id: int, request: Request):
+    data = await request.json()
+    collect = bool(data.get("collect", True))
+    hatch = bool(data.get("hatch", True))
+    max_rounds = int(data.get("max_rounds", 0))
+    max_duration = float(data.get("max_duration", 0))
+    min_interval = float(data.get("min_interval", 3.0))
+    player_id = int(data.get("player_id", 0))
+    if max_rounds < 0 or max_rounds > 10000 or max_duration < 0 or min_interval < 1:
+        return JSONResponse({"ok": False, "error": "轮数 0~10000，时长≥0，间隔≥1秒"}, status_code=400)
+    if not collect and not hatch:
+        return JSONResponse({"ok": False, "error": "采集与孵蛋至少启用一项"}, status_code=400)
+    try:
+        r = await api_client.kingdom_auto_task(account_id, {
+            "collect": collect, "hatch": hatch, "max_rounds": max_rounds,
+            "max_duration": max_duration, "min_interval": min_interval,
+            "player_id": player_id})
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"无法连接总控服务: {e}"}, status_code=502)
+    return JSONResponse(r, status_code=200 if r.get("ok") else 400)
+
+
 @router.post("/api/accounts/{account_id}/soulcatch")
 async def api_soulcatch(account_id: int, request: Request):
     data = await request.json()

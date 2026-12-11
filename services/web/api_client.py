@@ -6,8 +6,8 @@ import logging
 
 import httpx
 
-from ..common import (ACTION_INVENTORY_REFRESH, ACTION_LOGIN, ACTION_QUIZ,
-                      ACTION_SOULCATCH, master_base_url, verify_jwt)
+from ..common import (ACTION_INVENTORY_REFRESH, ACTION_KINGDOM_AUTO, ACTION_LOGIN,
+                      ACTION_QUIZ, ACTION_SOULCATCH, master_base_url, verify_jwt)
 
 log = logging.getLogger("sjsj.web.api")
 
@@ -155,3 +155,7 @@ async def soulcatch_task(account_id: int, params: dict) -> dict:
 async def quiz_task(account_id: int, max_questions: int = 15) -> dict:
     return await create_task(account_id, ACTION_QUIZ,
                              {"max_questions": max_questions})
+
+
+async def kingdom_auto_task(account_id: int, params: dict) -> dict:
+    return await create_task(account_id, ACTION_KINGDOM_AUTO, params)

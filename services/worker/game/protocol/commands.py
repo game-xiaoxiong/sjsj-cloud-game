@@ -8,7 +8,7 @@ from __future__ import annotations
 import struct
 
 from .codec import build_body
-from ..config import BONFIRE, GODCATCH, GOODS, KINGDOM, LOGON
+from ..config import ANIMAL_CAMP, BONFIRE, GODCATCH, GOODS, KINGDOM, LOGON
 
 
 def _u8(v: int) -> bytes:
@@ -118,6 +118,28 @@ def kingdom_all_data(player_id: int) -> bytes:
 def kingdom_retrive_product(building_id: int, index: int) -> bytes:
     """30472 收取产出(石头/肉块)：writeInt(buildingId) + writeInt(index)。"""
     return build_body(KINGDOM["RETRIVE_PRODUCT"], _i32(building_id) + _i32(index))
+
+
+def kingdom_set_product(building_id: int, index: int, farm_id: int) -> bytes:
+    """30470 播种：writeInt(buildingId) + writeInt(grid) + writeInt(farmId)。"""
+    return build_body(KINGDOM["SET_PROD"],
+                      _i32(building_id) + _i32(index) + _i32(farm_id))
+
+
+# 异兽营孵蛋 animalCamp
+def animal_bag_all() -> bytes:
+    """1180 拉取异兽/蛋背包，无参。"""
+    return build_body(ANIMAL_CAMP["BAG_ALL"])
+
+
+def animal_set_prod(pond_id: int, egg_spec_id: int) -> bytes:
+    """30600 放蛋/开始孵蛋：writeUnsignedInt(pond) + writeUnsignedInt(eggSpecId)。"""
+    return build_body(ANIMAL_CAMP["SET_PROD"], _u32(pond_id) + _u32(egg_spec_id))
+
+
+def animal_retrieve(pond_id: int) -> bytes:
+    """30602 开蛋/领取：writeUnsignedInt(pond)。"""
+    return build_body(ANIMAL_CAMP["RETRIVE"], _u32(pond_id))
 
 
 # ===========================================================================

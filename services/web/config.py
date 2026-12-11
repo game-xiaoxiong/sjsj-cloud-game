@@ -17,7 +17,8 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SERVER_CACHE_FILE = DATA_DIR / "servers.json"
 
-HOST = os.environ.get("SJSJ_WEB_HOST", "0.0.0.0")
+# 安全默认：仅监听本机；需远程访问时显式设置 SJSJ_WEB_HOST 并自行做 TLS/鉴权
+HOST = os.environ.get("SJSJ_WEB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SJSJ_WEB_PORT", "8765"))
 
 # 图标下载基址（暂无公开资源站 → SVG 占位）

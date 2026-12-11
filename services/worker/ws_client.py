@@ -9,7 +9,7 @@ import websockets
 
 from ..common import (ACTION_LOGIN, MSG_ACCOUNT_CONFIG, MSG_BINDING, MSG_PING,
                       MSG_PONG, MSG_REGISTER, MSG_REGISTERED, MSG_TASK,
-                      MSG_UNBINDING, MSG_TASK_UPDATE, TASK_RUNNING)
+                      MSG_UNBINDING, MSG_TASK_UPDATE, TASK_RUNNING, WORKER_TOKEN)
 from . import credentials
 
 log = logging.getLogger("sjsj.worker.ws")
@@ -44,7 +44,7 @@ class MasterLink:
                     self._ws = ws
                     await ws.send(json.dumps({
                         "type": MSG_REGISTER, "executor_id": self.executor_id,
-                        "name": self.name}, ensure_ascii=False))
+                        "name": self.name, "token": WORKER_TOKEN}, ensure_ascii=False))
                     log.info("已连接总控 %s，等待注册确认...", self.ws_url)
                     async for raw in ws:
                         msg = json.loads(raw)

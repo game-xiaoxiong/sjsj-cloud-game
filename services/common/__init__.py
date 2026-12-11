@@ -42,8 +42,10 @@ ACTION_LOGIN = "login"
 ACTION_INVENTORY_REFRESH = "inventory_refresh"
 ACTION_SOULCATCH = "soulcatch"
 ACTION_QUIZ = "quiz"      # 煮酒答题（bonfire）
+ACTION_KINGDOM_AUTO = "kingdom_auto"  # 城池自动维护（石料/肉采集 + 异兽孵蛋）
 
-ALL_ACTIONS = (ACTION_LOGIN, ACTION_INVENTORY_REFRESH, ACTION_SOULCATCH, ACTION_QUIZ)
+ALL_ACTIONS = (ACTION_LOGIN, ACTION_INVENTORY_REFRESH, ACTION_SOULCATCH,
+               ACTION_QUIZ, ACTION_KINGDOM_AUTO)
 
 # 任务状态
 TASK_PENDING = "pending"
@@ -78,14 +80,46 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import time
+from pathlib import Path
 from typing import Any
 
+DATA_DIR = Path(os.environ.get(
+    "SJSJ_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+_SECRET_CACHE: dict[str, str] = {}
+
+
+def _persisted_secret(env_name: str, filename: str) -> str:
+    """密钥：优先环境变量，否则从 data/ 下持久化文件读取/生成（权限 600）。"""
+    if filename in _SECRET_CACHE:
+        return _SECRET_CACHE[filename]
+    value = os.environ.get(env_name, "").strip()
+    if not value:
+        path = DATA_DIR / filename
+        try:
+            if path.exists():
+                value = path.read_text(encoding="utf-8").strip()
+            if not value:
+                value = secrets.token_urlsafe(32)
+                path.write_text(value, encoding="utf-8")
+                path.chmod(0o600)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"无法读取/生成密钥文件 {path}: {e}") from e
+    if not value:
+        raise RuntimeError(f"密钥 {filename} 为空")
+    _SECRET_CACHE[filename] = value
+    return value
+
+
+# JWT 签名密钥（不再使用硬编码默认值）
+JWT_SECRET: str = _persisted_secret("SJSJ_JWT_SECRET", "jwt_secret")
+# worker ↔ master WebSocket 注册令牌（无此令牌禁止连接）
+WORKER_TOKEN: str = _persisted_secret("SJSJ_WORKER_TOKEN", "worker_token")
+
 JWT_ALG = "HS256"
-JWT_SECRET: str = os.environ.get(
-    "SJSJ_JWT_SECRET",
-    "sjsj-cloud-game-dev-secret-please-change-in-production",
-)
 
 # 平台账号 → token 有效期（秒）。default 账号无过期时间（用 0 表示）。
 DEFAULT_JWT_TTL: int = 7 * 24 * 3600

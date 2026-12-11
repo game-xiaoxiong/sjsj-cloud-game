@@ -1,6 +1,6 @@
 """平台用户服务：用户注册、密码校验、JWT 签发与解析、过期/续费管理。
 
-- 内置 default 用户（密码 default）：无过期时间，可改任意用户过期时间
+- 内置 default 用户（首次启动生成随机强密码，写入 data/default_password.txt）
 - 用户表 users：username / password / expired_at（0 = 永不过期）
 - 游戏账号（accounts）不再存游戏密码：worker 本地保存
 """
@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import os
+import secrets
 import time
 
 from .. import common
@@ -36,18 +38,50 @@ def verify_password(password: str, salt: bytes, digest: bytes) -> bool:
 # ---------------------------------------------------------------------------
 # 用户 CRUD
 # ---------------------------------------------------------------------------
+def _write_default_password_file(password: str) -> None:
+    """把随机生成的 default 密码写到仅本机可读的文件，并提示管理员。"""
+    path = common.DATA_DIR / "default_password.txt"
+    path.write_text(password + "\n", encoding="utf-8")
+    path.chmod(0o600)
+    log.warning("default 用户密码已写入 %s（权限 600），请读取并保管；"
+                "也可用环境变量 SJSJ_DEFAULT_PASSWORD 指定固定密码", path)
+
+
+async def _rotate_default_password() -> None:
+    """检测到内置弱口令 default 时，轮换为随机强密码。"""
+    password = secrets.token_urlsafe(12)
+    salt, digest = hash_password(password)
+    await db.execute(
+        "UPDATE users SET password_salt=?, password_hash=?, "
+        "updated_at=datetime('now','localtime') WHERE username=?",
+        (salt, digest, common.DEFAULT_USERNAME))
+    _write_default_password_file(password)
+    log.warning("default 用户仍在使用内置弱口令，已自动轮换为随机密码")
+
+
 async def ensure_default_user() -> None:
-    """启动时确保 default 用户存在（无过期时间）。"""
+    """启动时确保 default 用户存在（无过期时间），并消除公开弱口令。"""
+    env_pwd = os.environ.get("SJSJ_DEFAULT_PASSWORD", "").strip()
     rows = await db.fetch_all("SELECT id FROM users WHERE username=?",
                               (common.DEFAULT_USERNAME,))
     if rows:
+        if not env_pwd:
+            row = await db.fetch_one(
+                "SELECT password_salt, password_hash FROM users WHERE username=?",
+                (common.DEFAULT_USERNAME,))
+            if row and verify_password(common.DEFAULT_PASSWORD,
+                                       row["password_salt"], row["password_hash"]):
+                await _rotate_default_password()
         return
-    salt, digest = hash_password(common.DEFAULT_PASSWORD)
+    password = env_pwd or secrets.token_urlsafe(12)
+    salt, digest = hash_password(password)
     await db.execute(
         "INSERT INTO users(username, password_salt, password_hash, expired_at, "
         "is_default, created_at, updated_at) VALUES(?,?,?,0,1,datetime('now','localtime'),datetime('now','localtime'))",
         (common.DEFAULT_USERNAME, salt, digest),
     )
+    if not env_pwd:
+        _write_default_password_file(password)
     log.info("已创建 default 用户（无过期时间）")
 
 

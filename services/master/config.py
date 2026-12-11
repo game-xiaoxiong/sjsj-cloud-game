@@ -13,7 +13,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DATA_DIR / "sjsj_cloud.db"
 
-HOST = os.environ.get("SJSJ_MASTER_HOST", "0.0.0.0")
+# 安全默认：仅监听本机；需远程访问时显式设置 SJSJ_MASTER_HOST 并自行做 TLS/鉴权
+HOST = os.environ.get("SJSJ_MASTER_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SJSJ_MASTER_PORT", "8800"))
 
 # 官方服务器清单缓存（总控不下游戏服，此路径供 Web/Worker 各自使用）

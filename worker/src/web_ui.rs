@@ -37,7 +37,11 @@ pub async fn run_server() {
         .route("/api/state", get(api_state))
         .route("/api/manage", post(api_set_manage));
     let port = crate::common::worker_ui_port();
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
-    log::info!("本机管理页 http://127.0.0.1:{port}");
+    // 默认仅本机（安全）；Docker/局域网用 SJSJ_WORKER_UI_HOST=0.0.0.0 暴露
+    let host = std::env::var("SJSJ_WORKER_UI_HOST").ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1".into());
+    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await.unwrap();
+    log::info!("本机管理页 http://{host}:{port}");
     let _ = axum::serve(listener, app).await;
 }

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>执行者本机管理</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;background:#101418;color:#dfe6ee;margin:0;padding:24px;max-width:640px}
+h1{font-size:18px}h2{font-size:15px;margin-top:24px}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+td,th{padding:8px;border-bottom:1px solid #222a32;text-align:left;font-size:13px}
+.ok{color:#5ec26a}.no{color:#c25e5e}
+input{width:100%;padding:9px;background:#171d24;border:1px solid #2a3340;border-radius:6px;color:#dfe6ee;box-sizing:border-box}
+button{margin-top:8px;padding:9px 16px;background:#2f6fdd;border:0;border-radius:6px;color:#fff;cursor:pointer}
+#msg{margin-top:8px;font-size:13px;color:#9ab}
+</style>
+</head>
+<body>
+<h1>执行者本机管理</h1>
+<div id="state">加载中…</div>
+<h2>设置总控地址</h2>
+<input id="manage" placeholder="http://127.0.0.1:8800">
+<button onclick="saveManage()">保存</button>
+<div id="msg"></div>
+<script>
+async function load(){const r=await(await fetch('/api/state')).json();
+ document.getElementById('state').innerHTML='<h2>本机游戏账号（密码只存本机）</h2><table><tr><th>账号</th><th>密码</th></tr>'+
+  (r.accounts||[]).map(a=>`<tr><td>${a.username}</td><td class="${a.has_password?'ok':'no'}">${a.has_password?'已设置':'未设置'}</td></tr>`).join('')+
+  '</table><p>执行者 ID：<code>'+r.worker_id+'</code></p>';}
+async function saveManage(){const v=document.getElementById('manage').value;
+ const r=await(await fetch('/api/manage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({manage_base:v})})).json();
+ document.getElementById('msg').textContent=r.ok?'✓ 已保存，重启 worker 后生效':r.error;}
+load();
+</script>
+</body>
+</html>

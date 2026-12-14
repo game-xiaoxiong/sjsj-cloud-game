@@ -19,5 +19,10 @@ data/worker_id.txt
 .env
 .venv/
 
+# Rust 编译产物（debug 缓存约 400MB/项目，可 cargo clean 随时重建）
+manage/target/
+worker/target/
+web/target/
+
 # macOS
 .DS_Store

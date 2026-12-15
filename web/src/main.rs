@@ -26,6 +26,7 @@ fn templates() -> Environment<'static> {
     env.add_template("accounts.html", tpl!("accounts.html")).unwrap();
     env.add_template("inventory.html", tpl!("inventory.html")).unwrap();
     env.add_template("soulcatch.html", tpl!("soulcatch.html")).unwrap();
+    env.add_template("star.html", tpl!("star.html")).unwrap();
     env.add_template("logs.html", tpl!("logs.html")).unwrap();
     env
 }
@@ -223,6 +224,16 @@ async fn page_soulcatch(state: &WebState, headers: &HeaderMap) -> Response {
     })
 }
 
+async fn page_star(state: &WebState, headers: &HeaderMap) -> Response {
+    let r = api_get(state, headers, "/api/accounts").await;
+    let accounts = r.get("accounts").cloned().unwrap_or(json!([]));
+    render("star.html", context! {
+        accounts => accounts,
+        nav => "star",
+        title => "星魂石",
+    })
+}
+
 async fn page_logs(state: &WebState, headers: &HeaderMap, q: &HashMap<String, String>) -> Response {
     let accounts_r = api_get(state, headers, "/api/accounts").await;
     let accounts = accounts_r.get("accounts").cloned().unwrap_or(json!([]));
@@ -382,6 +393,33 @@ async fn api_kingdom_auto(state: State<WebState>, headers: HeaderMap, Path(id): 
     }))).await
 }
 
+async fn api_star_farm(state: State<WebState>, headers: HeaderMap, Path(id): Path<i64>,
+                       axum::Json(data): axum::Json<Value>) -> Response {
+    if !check_auth(&headers) {
+        return Redirect::to("/login").into_response();
+    }
+    let max_rounds = data["max_rounds"].as_i64().unwrap_or(0);
+    let max_duration = data["max_duration"].as_f64().unwrap_or(0.0);
+    let use_fruit = data["use_fruit"].as_bool().unwrap_or(true);
+    let stop_at_stone_cap = data["stop_at_stone_cap"].as_bool().unwrap_or(true);
+    let pass_vit = data["pass_vit"].as_i64().unwrap_or(10);
+    let round_timeout = data["round_timeout"].as_f64().unwrap_or(300.0);
+    let combat_mode = data["combat_mode"].as_str().unwrap_or("dry").to_string();
+    if !(0..=10000).contains(&max_rounds) || max_duration < 0.0 || pass_vit < 0 || round_timeout < 30.0 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "轮数 0~10000，时长≥0，活力≥0，单轮≥30秒"}))).into_response();
+    }
+    if !["dry", "auto"].contains(&combat_mode.as_str()) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "combat_mode 仅支持 dry/auto"}))).into_response();
+    }
+    api_call(&state, &headers, "POST", "/api/tasks", Some(json!({
+        "account_id": id, "action": "star_farm",
+        "params": {"max_rounds": max_rounds, "max_duration": max_duration,
+                    "use_fruit": use_fruit, "stop_at_stone_cap": stop_at_stone_cap,
+                    "pass_vit": pass_vit, "round_timeout": round_timeout,
+                    "combat_mode": combat_mode},
+    }))).await
+}
+
 // ---------------------------------------------------------------------------
 // 图标（占位 SVG，本地生成，无需数据库）
 // ---------------------------------------------------------------------------
@@ -450,6 +488,10 @@ async fn main() {
             if !check_auth(&headers) { return Redirect::to("/login").into_response(); }
             page_soulcatch(&s, &headers).await
         }))
+        .route("/star", route_get(|State(s): State<WebState>, headers: HeaderMap| async move {
+            if !check_auth(&headers) { return Redirect::to("/login").into_response(); }
+            page_star(&s, &headers).await
+        }))
         .route("/logs", route_get(|State(s): State<WebState>, headers: HeaderMap,
                                    Query(q): Query<HashMap<String, String>>| async move {
             if !check_auth(&headers) { return Redirect::to("/login").into_response(); }
@@ -492,6 +534,7 @@ async fn main() {
         .route("/api/accounts/{id}/quiz", route_post(api_quiz))
         .route("/api/accounts/{id}/kingdom/auto", route_post(api_kingdom_auto))
         .route("/api/accounts/{id}/soulcatch", route_post(api_soulcatch))
+        .route("/api/accounts/{id}/star/farm", route_post(api_star_farm))
         .route("/api/tasks", route_get(|State(s): State<WebState>, headers: HeaderMap,
                                         Query(q): Query<HashMap<String, String>>| async move {
             if !check_auth(&headers) { return Redirect::to("/login").into_response(); }

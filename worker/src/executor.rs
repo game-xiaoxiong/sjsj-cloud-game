@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::common::*;
-use crate::game::{auth, bonfire, inventory, kingdom_auto, soulcatch};
+use crate::game::{auth, bonfire, inventory, kingdom_auto, soulcatch, star_farm};
 use crate::proto::client::GameClient;
 
 // ---------------------------------------------------------------------------
@@ -151,6 +151,7 @@ impl Executor {
                 "soulcatch" => self.do_soulcatch(task, &logger, &mut progress).await,
                 "quiz" => self.do_quiz(task, &logger).await,
                 "kingdom_auto" => self.do_kingdom(task, &logger, &mut progress).await,
+                "star_farm" => self.do_star_farm(task, &logger, &mut progress).await,
                 other => outcome_fail(&logger, &format!("未知动作 {other}")),
             }
         }.await;
@@ -258,6 +259,22 @@ impl Executor {
                     || out["hatched"].as_i64().unwrap_or(0) > 0;
                 let summary = out["summary"].as_str().unwrap_or("").to_string();
                 logger.log("kingdom_auto_task", if ok { "success" } else { "warn" }, &summary);
+                outcome_done(logger, &summary, out)
+            }
+            Err(o) => o,
+        }
+    }
+    async fn do_star_farm(self: &Arc<Self>, task: &Task, logger: &TaskLogger,
+                          progress: &mut (impl FnMut(String) + Send)) -> TaskOutcome {
+        let params = star_farm::StarParams::from_json(&task.params);
+        match self.sess(task, logger).await {
+            Ok(c) => {
+                let out = star_farm::run_star_farm(&c, logger, &params, move |m| progress(m)).await;
+                let rounds = out["rounds"].as_i64().unwrap_or(0);
+                let stopped = out["stopped_reason"].as_str().unwrap_or("").to_string();
+                let ok = rounds > 0;
+                let summary = format!("完成{rounds}轮 | {stopped}");
+                logger.log("star_farm_task", if ok { "success" } else { "warn" }, &summary);
                 outcome_done(logger, &summary, out)
             }
             Err(o) => o,

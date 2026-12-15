@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-head"><h2>星魂石刷取</h2>
+    <span class="hint">副本 160121 玄冥谷·争夺元神（下） · 对齐 F4 语义 · 当前为进本 dry-run</span></div>
+  <div class="form-grid">
+    <label>选择账号
+      <select id="acc">
+        {% for a in accounts %}<option value="{{ a.id }}" data-status="{{ a.status }}">{{ a.id }} - {{ a.username }} [{{ a.status }}]</option>{% endfor %}
+      </select>
+    </label>
+    <label>刷副本次数 (max_rounds)
+      <input id="maxRounds" type="number" value="3" min="0" max="10000" title="0=无限"></label>
+    <label>时长上限(秒) <input id="maxDuration" type="number" value="0" min="0" title="0=无限"></label>
+    <label><span class="chk"><input type="checkbox" id="useFruit" checked /> 吃活力果</span></label>
+    <label><span class="chk"><input type="checkbox" id="stopCap" checked /> 7色碎片全9999时停止</span></label>
+    <label>副本活力消耗
+      <input id="passVit" type="number" value="10" min="0" title="0=跳过活力校验"></label>
+    <label>模式 (combat_mode)
+      <select id="combatMode">
+        <option value="dry">dry - 只进本/退出（不打怪）</option>
+        <option value="auto">auto - 战斗（暂未实现，需抓包）</option>
+      </select>
+    </label>
+    <div class="form-actions">
+      <button class="btn primary" onclick="startStar()">✦ 开始刷星魂石</button>
+      <button class="btn ghost" onclick="location.reload()">刷新状态</button>
+    </div>
+  </div>
+  <div class="notice">
+    提示：当前<b>dry</b>模式只验证「进本 → 退出」链路与次数/碎片/体力读取；<b>auto</b>（战斗）依赖抓包金样本后实现，选择会明确报错。停止条件：轮数上限 / 时长上限 / 7色碎片全9999 / 活力不足(吃果最多3次) / 连续2次进本失败 / 次数用尽(28721=12)。
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>运行任务</h2></div>
+  <div id="tasks" class="task-box">加载中...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function startStar(){
+  const id = document.getElementById('acc').value;
+  if(!id) return toast('请先选择账号');
+  const body = {
+    max_rounds: Number(document.getElementById('maxRounds').value),
+    max_duration: Number(document.getElementById('maxDuration').value),
+    use_fruit: document.getElementById('useFruit').checked,
+    stop_at_stone_cap: document.getElementById('stopCap').checked,
+    pass_vit: Number(document.getElementById('passVit').value),
+    combat_mode: document.getElementById('combatMode').value
+  };
+  toast('星魂石任务已提交，正在执行...');
+  try {
+    const task = await runTask(`/api/accounts/${id}/star/farm`, body);
+    if(task.status === 'done'){
+      const res = task._result || {};
+      toast(`完成 ${res.rounds||0} 轮：${res.stopped_reason||''}`);
+    } else {
+      toast('失败：' + (task.message || ''));
+    }
+    loadTasks();
+  } catch(err){ toast(err.message); }
+}
+const STATUS_LABEL = {pending:'等待执行', dispatched:'已分发', running:'执行中', done:'完成', failed:'失败'};
+async function loadTasks(){
+  try {
+    const j = await (await fetch('/api/tasks?limit=20')).json();
+    const tasks = j.tasks || [];
+    const box = document.getElementById('tasks');
+    if(!tasks.length){ box.innerHTML = '<div class="empty">暂无任务</div>'; return; }
+    box.innerHTML = tasks.map(t => {
+      const label = STATUS_LABEL[t.status] || t.status;
+      const cls = t.status === 'done' ? 'success' : (t.status === 'failed' ? 'danger' : 'info');
+      const msg = t.message ? ` · ${t.message}` : '';
+      return `<div class="log-row">
+        <span class="log-action">#${t.id} ${t.action}</span>
+        <span class="badge ${cls}">${label}${msg}</span>
+      </div>`;
+    }).join('');
+  } catch(e){}
+}
+loadTasks(); setInterval(loadTasks, 3000);
+</script>
+{% endblock %}

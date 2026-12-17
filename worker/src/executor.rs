@@ -21,6 +21,7 @@ pub struct Task {
     pub action: String,
     pub params: Value,
     pub username: String,
+    pub account_name: String,
     pub password: String,
     pub server_id: u32,
 }
@@ -373,12 +374,13 @@ pub async fn run_worker() {
     let manage_base = std::env::var("SJSJ_MANAGE_BASE").ok()
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().trim_end_matches('/').to_string())
+        .or_else(|| crate::common::worker_config()["manage_base"].as_str().map(|s| s.trim_end_matches('/').to_string()))
         .unwrap_or_else(|| format!("http://{}:{}",
             crate::common::read_env("SJSJ_MASTER_HOST").unwrap_or_else(|| "127.0.0.1".into()),
             crate::common::read_env("SJSJ_MASTER_PORT").and_then(|v| v.parse::<u16>().ok()).unwrap_or(8800)));
     let ws_url = {
         let u = manage_base.trim_start_matches("http://").trim_start_matches("https://");
-        format!("ws://{u}/ws")
+        format!("{}://{u}/ws", if manage_base.starts_with("https://") { "wss" } else { "ws" })
     };
     log::info!("执行者 {eid} 启动，连接 {ws_url}");
 
@@ -386,11 +388,15 @@ pub async fn run_worker() {
         match tokio_tungstenite::connect_async(&ws_url).await {
             Ok((ws, _)) => {
                 let (mut sink, mut stream) = ws.split();
-                let reg = json!({
+                let reg_cfg = crate::common::worker_config();
+                let registration_key = reg_cfg["registration_key"].as_str().unwrap_or("");
+                let token = reg_cfg["worker_token"].as_str().unwrap_or("");
+                let mut reg = json!({
                     "type": MSG_REGISTER, "executor_id": eid,
-                    "name": format!("rust-client@{}", hostname()),
-                    "token": worker_token(),
+                    "name": format!("worker@{}", hostname()),
                 });
+                if !registration_key.is_empty() { reg["registration_key"] = json!(registration_key); }
+                else { reg["token"] = json!(token); }
                 if sink.send(Message::Text(reg.to_string().into())).await.is_err() {
                     continue;
                 }
@@ -419,6 +425,13 @@ pub async fn run_worker() {
                     match v["type"].as_str().unwrap_or("") {
                         MSG_REGISTERED => {
                             log::info!("已在总控注册为执行者 {}", v["executor_id"].as_str().unwrap_or(""));
+                            if let Some(token) = v["token"].as_str().filter(|s| !s.is_empty()) {
+                                let mut current_cfg = crate::common::worker_config();
+                                current_cfg["worker_token"] = json!(token);
+                                current_cfg["registration_key"] = json!("");
+                                let _ = crate::common::save_worker_config(&current_cfg);
+                            }
+                            send(worker_accounts_sync()).await;
                             // 重连后重新申报已有会话
                             let sessions: Vec<i64> = executor.sessions.lock().unwrap()
                                 .iter().filter(|(_, c)| c.connected()).map(|(k, _)| *k).collect();
@@ -426,20 +439,18 @@ pub async fn run_worker() {
                                 send(json!({"type": MSG_BINDING, "account_id": acc})).await;
                             }
                         }
-                        MSG_PING => { send(json!({"type": MSG_PONG})).await; }
-                        MSG_ACCOUNT_CONFIG => {
-                            let username = v["username"].as_str().unwrap_or("").to_string();
-                            if v["delete"].as_bool().unwrap_or(false) {
-                                crate::credentials::remove(&username);
-                                log::info!("删除本地游戏账号凭据 {username}");
-                            } else if let Some(p) = v["password"].as_str().filter(|p| !p.is_empty()) {
-                                crate::credentials::save(&username, p);
-                                log::info!("已保存本地游戏账号凭据 {username}");
-                            }
+                        MSG_PING => {
+                            send(json!({"type": MSG_PONG})).await;
+                            send(worker_accounts_sync()).await;
                         }
                         MSG_TASK => {
                             let t = v["task"].clone();
-                            let Some(task) = parse_task(&t) else { continue };
+                            let Some(task) = parse_task(&t) else {
+                                send(json!({"type":MSG_TASK_UPDATE,"task_id":t["task_id"],
+                                    "account_id":t["account_id"],"username":"", "status":"failed",
+                                    "message":"worker 本地没有该游戏账号，请在本机管理页确认账号配置","result":{},"logs":[]})).await;
+                                continue;
+                            };
                             if let (Some(u), Some(p)) = (
                                 t["credentials"]["username"].as_str(),
                                 t["credentials"]["password"].as_str(),
@@ -467,6 +478,12 @@ pub async fn run_worker() {
     }
 }
 
+fn worker_accounts_sync() -> Value {
+    json!({"type":"accounts_sync","accounts":crate::credentials::accounts().iter().map(|a| json!({
+        "account_name":a.account_name,"worker_key":a.worker_key
+    })).collect::<Vec<_>>()})
+}
+
 type SplitSinkType = futures_util::stream::SplitSink<
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     Message>;
@@ -479,7 +496,7 @@ async fn run_one_task(
 ) {
     let task_id = task.task_id;
     let account_id = task.account_id;
-    let username = task.username.clone();
+    let username = task.account_name.clone();
     let send = |msg: Value| {
         let sink = sink.clone();
         async move {
@@ -550,13 +567,15 @@ async fn run_one_task(
 }
 
 fn parse_task(t: &Value) -> Option<Task> {
+    let credential = crate::credentials::get_by_key(t["credentials"]["account_key"].as_str().unwrap_or(""))?;
     Some(Task {
         task_id: t.get("task_id")?.as_i64()?,
         account_id: t.get("account_id")?.as_i64()?,
         action: t.get("action")?.as_str()?.to_string(),
         params: t.get("params").cloned().unwrap_or(json!({})),
-        username: t["credentials"]["username"].as_str().unwrap_or("").to_string(),
-        password: t["credentials"]["password"].as_str().unwrap_or("").to_string(),
+        username: credential.username.clone(),
+        account_name: t["credentials"]["account_name"].as_str().unwrap_or(&credential.account_name).to_string(),
+        password: credential.password,
         server_id: t["credentials"]["server_id"].as_u64().unwrap_or(1) as u32,
     })
 }

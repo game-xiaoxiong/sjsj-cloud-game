@@ -24,7 +24,6 @@ fn templates() -> Environment<'static> {
     env.add_template("base.html", tpl!("base.html")).unwrap();
     env.add_template("login.html", tpl!("login.html")).unwrap();
     env.add_template("console.html", tpl!("console.html")).unwrap();
-    env.add_template("accounts.html", tpl!("accounts.html")).unwrap();
     env.add_template("inventory.html", tpl!("inventory.html")).unwrap();
     env.add_template("soulcatch.html", tpl!("soulcatch.html")).unwrap();
     env.add_template("star.html", tpl!("star.html")).unwrap();
@@ -149,14 +148,6 @@ fn catch_souls() -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn server_list() -> Vec<Value> {
-    let path = common::data_dir().join("servers.json");
-    std::fs::read_to_string(path).ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("game").and_then(|g| g.as_array().cloned()))
-        .unwrap_or_default()
-}
-
 // ---------------------------------------------------------------------------
 // 页面（数据全部来自 manage API）
 // ---------------------------------------------------------------------------
@@ -181,17 +172,6 @@ fn page_console() -> Response {
         soul_options => soul_options,
         nav => "console",
         title => "任务控制台",
-    })
-}
-
-async fn page_accounts(state: &WebState, headers: &HeaderMap) -> Response {
-    let r = api_get(state, headers, "/api/accounts").await;
-    let accounts = r.get("accounts").cloned().unwrap_or(json!([]));
-    render("accounts.html", context! {
-        accounts => accounts,
-        servers => server_list(),
-        nav => "accounts",
-        title => "账号管理",
     })
 }
 
@@ -486,13 +466,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/web/me", route_get(api_web_me))
         .route("/api/web/logout", route_post(api_web_logout))
         // 页面
-        .route("/", route_get(|State(s): State<WebState>, headers: HeaderMap| async move {
+        .route("/", route_get(|headers: HeaderMap| async move {
             if !check_auth(&headers) { return Redirect::to("/login").into_response(); }
             page_console()
         }))
-        .route("/accounts", route_get(|State(s): State<WebState>, headers: HeaderMap| async move {
+        .route("/accounts", route_get(|headers: HeaderMap| async move {
             if !check_auth(&headers) { return Redirect::to("/login").into_response(); }
-            page_accounts(&s, &headers).await
+            Redirect::to("/").into_response()
         }))
         .route("/inventory", route_get(|State(s): State<WebState>, headers: HeaderMap,
                                         Query(q): Query<HashMap<String, String>>| async move {

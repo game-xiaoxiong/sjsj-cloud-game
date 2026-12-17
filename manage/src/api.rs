@@ -13,6 +13,7 @@ use crate::common::*;
 use crate::db::{self, Db};
 use crate::scheduler::{create_task, Scheduler};
 use crate::users;
+use rand::RngCore;
 
 pub struct AppState {
     pub db: Db,
@@ -61,6 +62,31 @@ fn can_send_to_worker(state: &AppState, user: &Value) -> bool {
 fn worker_term_required(state: &AppState, user: &Value) -> Option<Response> {
     (!can_send_to_worker(state, user)).then(||
         bad("账号没有有效期限，不能绑定 worker 或发送指令", 403))
+}
+
+async fn api_worker_registration_key(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
+    let username = user["username"].as_str().unwrap_or("");
+    if !users::has_active_term(&state.db, username) {
+        return bad("账号没有有效期限，不能注册 worker", 403);
+    }
+    if db::fetch_one(&state.db, "SELECT executor_id FROM executor_bindings WHERE username=?", &[&username]).is_some() {
+        return bad("该 manage 账号已经绑定 worker；一个账号只能绑定一个 worker", 409);
+    }
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let hash = sha256_hex(key.as_bytes());
+    let expires_at = now_ts() + 600;
+    db::execute(&state.db,
+        "INSERT INTO worker_registration_keys(key_hash, username, expires_at) VALUES(?,?,?)",
+        &[&hash, &username, &expires_at]);
+    ok_json(json!({"ok": true, "key": key, "expires_at": expires_at}))
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(input).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn can_access(user: &Value, owner: Option<&str>) -> bool {
@@ -178,28 +204,6 @@ async fn api_executors_list(State(state): State<Arc<AppState>>, headers: HeaderM
     ok_json(json!({"ok": true, "executors": rows}))
 }
 
-async fn api_executors_bind(State(state): State<Arc<AppState>>, headers: HeaderMap,
-                            axum::Json(body): axum::Json<Value>) -> Response {
-    let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
-    if let Some(response) = worker_term_required(&state, &user) { return response; }
-    let eid = body["executor_id"].as_str().unwrap_or("").trim();
-    if eid.is_empty() {
-        return bad("executor_id 不能为空", 400);
-    }
-    match users::bind_executor(&state.db, user["username"].as_str().unwrap_or(""), eid) {
-        Ok(()) => ok_json(json!({"ok": true, "executor_id": eid,
-                                  "username": user["username"]})),
-        Err(e) => bad(&e, 400),
-    }
-}
-
-async fn api_executors_unbind(State(state): State<Arc<AppState>>, headers: HeaderMap,
-                              Path(eid): Path<String>) -> Response {
-    let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
-    users::unbind_executor(&state.db, user["username"].as_str().unwrap_or(""), &eid);
-    ok_json(json!({"ok": true, "executor_id": eid}))
-}
-
 async fn api_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
     let mut visible = Vec::new();
@@ -229,11 +233,13 @@ async fn api_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
 async fn api_accounts_list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
     let sql = if is_default(&user) {
-        "SELECT a.*, (SELECT COUNT(*) FROM inventory_items i WHERE i.account_id=a.id) item_count \
-         FROM accounts a ORDER BY a.id"
+        "SELECT a.id, a.username, a.remark, a.server_id, a.owner, a.executor_id, a.enabled, a.status, \
+         a.last_error, a.created_at, a.updated_at, (SELECT COUNT(*) FROM inventory_items i WHERE i.account_id=a.id) item_count \
+         FROM accounts a WHERE a.external_id<>'' AND a.enabled=1 ORDER BY a.id"
     } else {
-        "SELECT a.*, (SELECT COUNT(*) FROM inventory_items i WHERE i.account_id=a.id) item_count \
-         FROM accounts a WHERE a.owner=? ORDER BY a.id"
+        "SELECT a.id, a.username, a.remark, a.server_id, a.owner, a.executor_id, a.enabled, a.status, \
+         a.last_error, a.created_at, a.updated_at, (SELECT COUNT(*) FROM inventory_items i WHERE i.account_id=a.id) item_count \
+         FROM accounts a WHERE a.owner=? AND a.external_id<>'' AND a.enabled=1 ORDER BY a.id"
     };
     let rows = if is_default(&user) {
         db::fetch_all(&state.db, sql, &[])
@@ -241,119 +247,29 @@ async fn api_accounts_list(State(state): State<Arc<AppState>>, headers: HeaderMa
         let u = user["username"].as_str().unwrap_or("").to_string();
         db::fetch_all(&state.db, sql, &[&u])
     };
-    let rows: Vec<Value> = rows.into_iter().map(|mut r| {
-        r.as_object_mut().map(|o| o.remove("gameser_token"));
-        r
-    }).collect();
+    let rows = rows;
     ok_json(json!({"ok": true, "accounts": rows}))
 }
 
 async fn api_account_create(State(state): State<Arc<AppState>>, headers: HeaderMap,
-                            axum::Json(data): axum::Json<Value>) -> Response {
+                            axum::Json(_data): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
-    if !can_send_to_worker(&state, &user)
-        && (data["password"].as_str().is_some_and(|p| !p.is_empty())
-            || data["executor_id"].as_str().is_some_and(|id| !id.is_empty())) {
-        return bad("账号没有有效期限，不能向 worker 下发凭据或绑定执行者", 403);
-    }
-    let username = data["username"].as_str().unwrap_or("").trim().to_string();
-    if username.is_empty() {
-        return bad("游戏账号不能为空", 400);
-    }
-    let owner = user["username"].as_str().unwrap_or("").to_string();
-    if db::fetch_one(&state.db, "SELECT id FROM accounts WHERE username=? AND owner=?",
-                     &[&username, &owner]).is_some() {
-        return bad("该用户下已有此游戏账号", 400);
-    }
-    let remark = data["remark"].as_str().unwrap_or("").to_string();
-    let server_id = data["server_id"].as_i64().unwrap_or(1);
-    let executor_id = data["executor_id"].as_str().unwrap_or("").to_string();
-    db::execute(&state.db,
-        "INSERT INTO accounts(username, remark, server_id, owner, executor_id) VALUES(?,?,?,?,?)",
-        &[&username, &remark, &server_id, &owner, &executor_id]);
-    let account_id = db::fetch_one(&state.db, "SELECT id FROM accounts WHERE username=? AND owner=?",
-                                    &[&username, &owner])
-        .and_then(|r| r["id"].as_i64()).unwrap_or(0);
-    if let Some(password) = data["password"].as_str().filter(|p| !p.is_empty()) {
-        state.sched.account_passwords.lock().unwrap().insert(account_id, password.to_string());
-        state.sched.push_account_config(account_id, &username, Some(password),
-                                        Some(&owner), Some(&executor_id), false);
-    }
-    db::add_log(&state.db, None, Some(&username), "account", "success",
-                &format!("添加游戏账号（{owner}）"));
-    ok_json(json!({"ok": true}))
+    let _ = user;
+    bad("游戏账号请在 worker 本机管理页添加", 410)
 }
 
 async fn api_account_update(State(state): State<Arc<AppState>>, headers: HeaderMap,
-                            Path(id): Path<i64>, axum::Json(data): axum::Json<Value>) -> Response {
+                            Path(_id): Path<i64>, axum::Json(_data): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
-    let Some(acc) = db::fetch_one(&state.db, "SELECT * FROM accounts WHERE id=?", &[&id]) else {
-        return bad("账号不存在", 404);
-    };
-    if !can_access(&user, acc["owner"].as_str()) {
-        return bad("不是你的账号", 403);
-    }
-    if !can_send_to_worker(&state, &user)
-        && (data["password"].as_str().is_some_and(|p| !p.is_empty())
-            || data["executor_id"].as_str().is_some_and(|id| !id.is_empty())) {
-        return bad("账号没有有效期限，不能向 worker 下发凭据或绑定执行者", 403);
-    }
-    let mut sets: Vec<String> = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-    let mut push = |sets: &mut Vec<String>, params: &mut Vec<Box<dyn rusqlite::ToSql>>,
-                    key: &str, val: Box<dyn rusqlite::ToSql>| {
-        sets.push(format!("{key}=?"));
-        params.push(val);
-    };
-    if let Some(r) = data.get("remark").and_then(|v| v.as_str()) {
-        push(&mut sets, &mut params, "remark", Box::new(r.to_string()));
-    }
-    if let Some(sid) = data.get("server_id").and_then(|v| v.as_i64()) {
-        push(&mut sets, &mut params, "server_id", Box::new(sid));
-        db::execute(&state.db, "UPDATE accounts SET gameser_token=NULL WHERE id=?", &[&id]);
-    }
-    if let Some(e) = data.get("executor_id").and_then(|v| v.as_str()) {
-        push(&mut sets, &mut params, "executor_id", Box::new(e.to_string()));
-    }
-    if let Some(pwd) = data["password"].as_str().filter(|p| !p.is_empty()) {
-        state.sched.account_passwords.lock().unwrap().insert(id, pwd.to_string());
-        state.sched.push_account_config(id, acc["username"].as_str().unwrap_or(""),
-                                        Some(pwd), user["username"].as_str(),
-                                        data["executor_id"].as_str()
-                                            .or_else(|| acc["executor_id"].as_str())
-                                            .filter(|s| !s.is_empty()), false);
-    }
-    if let Some(en) = data.get("enabled").and_then(|v| v.as_bool()) {
-        push(&mut sets, &mut params, "enabled", Box::new(if en { 1i64 } else { 0i64 }));
-    }
-    if !sets.is_empty() {
-        sets.push("updated_at=datetime('now','localtime')".into());
-        let sql = format!("UPDATE accounts SET {} WHERE id={}", sets.join(","), id);
-        let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        db::execute(&state.db, &sql, &refs);
-    }
-    ok_json(json!({"ok": true}))
+    let _ = user;
+    bad("游戏账号请在 worker 本机管理页修改", 410)
 }
 
 async fn api_account_delete(State(state): State<Arc<AppState>>, headers: HeaderMap,
-                            Path(id): Path<i64>) -> Response {
+                            Path(_id): Path<i64>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
-    let Some(acc) = db::fetch_one(&state.db,
-        "SELECT username, owner, executor_id FROM accounts WHERE id=?", &[&id]) else {
-        return bad("账号不存在", 404);
-    };
-    if !can_access(&user, acc["owner"].as_str()) {
-        return bad("不是你的账号", 403);
-    }
-    db::execute(&state.db, "DELETE FROM accounts WHERE id=?", &[&id]);
-    db::execute(&state.db, "DELETE FROM inventory_items WHERE account_id=?", &[&id]);
-    db::execute(&state.db, "DELETE FROM tasks WHERE account_id=?", &[&id]);
-    state.sched.account_passwords.lock().unwrap().remove(&id);
-    state.sched.push_account_config(id, acc["username"].as_str().unwrap_or(""), None,
-                                    user["username"].as_str(),
-                                    acc["executor_id"].as_str().filter(|s| !s.is_empty()), true);
-    db::add_log(&state.db, None, acc["username"].as_str(), "account", "info", "删除账号及关联数据");
-    ok_json(json!({"ok": true}))
+    let _ = user;
+    bad("游戏账号请在 worker 本机管理页删除", 410)
 }
 
 // ---------------------------------------------------------------------------
@@ -370,6 +286,10 @@ async fn api_task_create(State(state): State<Arc<AppState>>, headers: HeaderMap,
     };
     if !can_access(&user, acc["owner"].as_str()) {
         return bad("不是你的账号", 403);
+    }
+    if acc["enabled"].as_i64().unwrap_or(0) == 0
+        || acc["executor_id"].as_str().is_none_or(|s| s.is_empty()) {
+        return bad("该账号尚未绑定 worker，请先在 worker 本机添加账号并完成注册", 409);
     }
     if !all_actions().contains(&action) {
         return bad(&format!("未知动作 {action}，支持：{:?}", all_actions()), 400);
@@ -438,6 +358,10 @@ async fn api_account_login(State(state): State<Arc<AppState>>, headers: HeaderMa
     };
     if !can_access(&user, acc["owner"].as_str()) {
         return bad("不是你的账号", 403);
+    }
+    if acc["enabled"].as_i64().unwrap_or(0) == 0
+        || acc["executor_id"].as_str().is_none_or(|s| s.is_empty()) {
+        return bad("该账号尚未绑定 worker，请先在 worker 本机添加账号并完成注册", 409);
     }
     let mut params = json!({});
     if let Some(c) = body.get("captcha") {
@@ -521,23 +445,68 @@ async fn handle_ws(state: Arc<AppState>, socket: WebSocket) {
             "type": "error", "message": "先发送 register"}).to_string().into())).await;
         return;
     }
-    let sent_token = msg["token"].as_str().unwrap_or("");
-    if !const_eq(sent_token, &worker_token()) {
-        log::warn!("拒绝未授权执行者连接（token 缺失/错误）");
-        let _ = sink.send(Message::Text(json!({
-            "type": "error", "message": "unauthorized"}).to_string().into())).await;
-        return;
-    }
     let executor_id = msg["executor_id"].as_str().unwrap_or("").to_string();
     let name = msg["name"].as_str().unwrap_or("").to_string();
     if executor_id.is_empty() {
         return;
     }
+    let worker_token = if let Some(key) = msg["registration_key"].as_str().filter(|s| !s.is_empty()) {
+        let key_hash = sha256_hex(key.as_bytes());
+        let Some(reg) = db::fetch_one(&state.db,
+            "SELECT username FROM worker_registration_keys WHERE key_hash=? AND used_at IS NULL AND expires_at>?",
+            &[&key_hash, &now_ts()]) else {
+                let _ = sink.send(Message::Text(json!({"type":"error","message":"注册密钥无效或已过期"}).to_string().into())).await;
+                return;
+            };
+        let username = reg["username"].as_str().unwrap_or("").to_string();
+        if !users::has_active_term(&state.db, &username) {
+            let _ = sink.send(Message::Text(json!({"type":"error","message":"manage 账号已过期"}).to_string().into())).await;
+            return;
+        }
+        if db::fetch_one(&state.db,
+            "SELECT executor_id FROM executor_bindings WHERE username=? OR executor_id=?",
+            &[&username, &executor_id]).is_some() {
+            let _ = sink.send(Message::Text(json!({"type":"error","message":"manage 账号或 worker 已经完成绑定"}).to_string().into())).await;
+            return;
+        }
+        let mut bytes = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let token_hash = sha256_hex(token.as_bytes());
+        let registered = (|| -> Result<(), ()> {
+            let conn = state.db.lock().unwrap();
+            let tx = conn.unchecked_transaction().map_err(|_| ())?;
+            let consumed = tx.execute("UPDATE worker_registration_keys SET used_at=? WHERE key_hash=? AND used_at IS NULL AND expires_at>?",
+                rusqlite::params![now_ts(), key_hash, now_ts()]).map_err(|_| ())?;
+            if consumed != 1 { return Err(()); }
+            tx.execute("INSERT INTO executor_bindings(executor_id,username,token_hash) VALUES(?,?,?)",
+                rusqlite::params![executor_id, username, token_hash]).map_err(|_| ())?;
+            tx.commit().map_err(|_| ())
+        })();
+        if registered.is_err() {
+            let _ = sink.send(Message::Text(json!({"type":"error","message":"注册密钥已使用，或 worker ID 冲突"}).to_string().into())).await;
+            return;
+        }
+        Some(token)
+    } else {
+        let token = msg["token"].as_str().unwrap_or("");
+        let token_hash = sha256_hex(token.as_bytes());
+        let binding = db::fetch_one(&state.db,
+            "SELECT username FROM executor_bindings WHERE executor_id=? AND token_hash=?",
+            &[&executor_id, &token_hash]);
+        if token.is_empty() || binding.as_ref().is_none_or(|b| !users::has_active_term(&state.db, b["username"].as_str().unwrap_or(""))) {
+            log::warn!("拒绝未授权或账号已过期的 worker {executor_id}");
+            let _ = sink.send(Message::Text(json!({"type":"error","message":"unauthorized"}).to_string().into())).await;
+            return;
+        }
+        None
+    };
     // 出站通道：调度器 → WS
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     state.sched.register(tx, &executor_id, &name);
-    let _ = sink.send(Message::Text(json!({
-        "type": MSG_REGISTERED, "executor_id": executor_id}).to_string().into())).await;
+    let mut registered = json!({"type": MSG_REGISTERED, "executor_id": executor_id});
+    if let Some(token) = worker_token { registered["token"] = json!(token); }
+    let _ = sink.send(Message::Text(registered.to_string().into())).await;
 
     // 合并：收消息 + 发消息
     let sched = state.sched.clone();
@@ -571,11 +540,6 @@ async fn handle_ws(state: Arc<AppState>, socket: WebSocket) {
     state.sched.unregister(&executor_id);
 }
 
-fn const_eq(a: &str, b: &str) -> bool {
-    a.as_bytes().len() == b.as_bytes().len()
-        && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 // ---------------------------------------------------------------------------
 // Router / 启动
 // ---------------------------------------------------------------------------
@@ -600,8 +564,7 @@ pub async fn run_server() {
         .route("/api/users", get(api_users_list).post(api_user_create_admin))
         .route("/api/users/{name}/expire", post(api_user_expire))
         .route("/api/executors", get(api_executors_list))
-        .route("/api/executors/bind", post(api_executors_bind))
-        .route("/api/executors/{eid}/unbind", post(api_executors_unbind))
+        .route("/api/workers/registration-key", post(api_worker_registration_key))
         .route("/api/status", get(api_status))
         .route("/api/accounts", get(api_accounts_list).post(api_account_create))
         .route("/api/accounts/{id}", post(api_account_update).delete(api_account_delete))

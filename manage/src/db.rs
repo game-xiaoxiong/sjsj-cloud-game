@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS executor_bindings (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     executor_id TEXT NOT NULL UNIQUE,
     username    TEXT NOT NULL,
+    token_hash  TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_execbind_username ON executor_bindings(username);
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     player_name   TEXT,
     owner         TEXT NOT NULL DEFAULT 'default',
     executor_id   TEXT,
+    external_id   TEXT NOT NULL DEFAULT '',
     enabled       INTEGER NOT NULL DEFAULT 1,
     status        TEXT NOT NULL DEFAULT 'idle',
     last_error    TEXT,
@@ -45,6 +47,13 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_accounts_owner ON accounts(owner);
 CREATE INDEX IF NOT EXISTS idx_accounts_executor ON accounts(executor_id);
+CREATE TABLE IF NOT EXISTS worker_registration_keys (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_hash    TEXT NOT NULL UNIQUE,
+    username    TEXT NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    used_at     INTEGER
+);
 CREATE TABLE IF NOT EXISTS op_logs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id  INTEGER,
@@ -111,6 +120,29 @@ pub fn connect() -> Db {
 pub fn init_db(db: &Db) {
     let conn = db.lock().unwrap();
     conn.execute_batch(SCHEMA).unwrap();
+    for (table, column, definition) in [
+        ("executor_bindings", "token_hash", "TEXT NOT NULL DEFAULT ''"),
+        ("accounts", "external_id", "TEXT NOT NULL DEFAULT ''"),
+    ] {
+        let exists = if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) {
+            match stmt.query_map([], |row| row.get::<_, String>(1)) {
+                Ok(rows) => rows.flatten().any(|name| name == column),
+                Err(_) => false,
+            }
+        } else { false };
+        if !exists {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}")).unwrap();
+        }
+    }
+    conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_worker_external \
+        ON accounts(executor_id, external_id) WHERE external_id <> '';").unwrap();
+    conn.execute("DELETE FROM executor_bindings WHERE id NOT IN \
+        (SELECT MIN(id) FROM executor_bindings GROUP BY username)", []).unwrap();
+    conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_execbind_one_worker_per_user \
+        ON executor_bindings(username);").unwrap();
+    // 清除旧版 manage 中保存的游戏登录凭证/token，只保留失效的历史行供任务日志关联。
+    conn.execute("UPDATE accounts SET username='', gameser_token=NULL, player_id=NULL, \
+        player_name=NULL, enabled=0, executor_id=NULL WHERE external_id=''", []).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

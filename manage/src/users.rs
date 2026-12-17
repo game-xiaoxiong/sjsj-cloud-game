@@ -105,22 +105,20 @@ pub fn bind_executor(db: &Db, username: &str, executor_id: &str) -> Result<(), S
             return Err(format!("执行者 {executor_id} 已绑定到用户 {existing}"));
         }
     }
+    if let Some(existing) = db::fetch_one(db, "SELECT executor_id FROM executor_bindings WHERE username=?", &[&username]) {
+        if existing["executor_id"].as_str() != Some(executor_id) {
+            return Err(format!("账号 {username} 已绑定 worker {}", existing["executor_id"].as_str().unwrap_or("")));
+        }
+        return Ok(());
+    }
     db::execute(db,
-        "INSERT INTO executor_bindings(executor_id, username, created_at) \
-         VALUES(?,?,datetime('now','localtime')) \
-         ON CONFLICT(executor_id) DO UPDATE SET username=excluded.username, \
-         created_at=excluded.created_at",
+        "INSERT INTO executor_bindings(executor_id, username, created_at) VALUES(?,?,datetime('now','localtime'))",
         &[&executor_id, &username]);
     Ok(())
 }
 
-pub fn unbind_executor(db: &Db, username: &str, executor_id: &str) {
-    db::execute(db, "DELETE FROM executor_bindings WHERE executor_id=? AND username=?",
-                &[&executor_id, &username]);
-}
-
 pub fn list_executors_for_user(db: &Db, username: &str) -> Vec<Value> {
-    db::fetch_all(db, "SELECT * FROM executor_bindings WHERE username=?", &[&username])
+    db::fetch_all(db, "SELECT executor_id, username, created_at FROM executor_bindings WHERE username=?", &[&username])
 }
 
 pub fn create_user(db: &Db, username: &str, password: &str, expired_at: Option<i64>) -> Result<Value, String> {
@@ -207,6 +205,9 @@ mod tests {
         create_user(&db, "trial", "pass", Some(expiry)).unwrap();
         assert!(has_active_term(&db, "trial"));
         assert!(bind_executor(&db, "trial", "exec-trial").is_ok());
+        assert!(bind_executor(&db, "trial", "exec-trial-2").is_err());
+        create_user(&db, "trial-two", "pass", Some(expiry)).unwrap();
+        assert!(bind_executor(&db, "trial-two", "exec-trial").is_err());
         update_expiration(&db, "trial", 0).unwrap();
         assert!(!has_active_term(&db, "trial"));
         assert!(bind_executor(&db, "trial", "exec-trial-2").is_err());

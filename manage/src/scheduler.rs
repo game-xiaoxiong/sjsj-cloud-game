@@ -35,8 +35,6 @@ pub struct Scheduler {
     pub db: Db,
     pub executors: Mutex<HashMap<String, ExecutorConn>>,
     pub bindings: Mutex<HashMap<i64, String>>, // account_id -> executor_id
-    /// 游戏密码只在总控内存暂存（下发 worker 本地）
-    pub account_passwords: Mutex<HashMap<i64, String>>,
 }
 
 impl Scheduler {
@@ -45,7 +43,6 @@ impl Scheduler {
             db,
             executors: Mutex::new(HashMap::new()),
             bindings: Mutex::new(HashMap::new()),
-            account_passwords: Mutex::new(HashMap::new()),
         })
     }
 
@@ -161,44 +158,6 @@ impl Scheduler {
         online.into_iter().min_by_key(|c| c.accounts.lock().unwrap().len())
     }
 
-    pub fn push_account_config(&self, account_id: i64, username: &str,
-                               password: Option<&str>, owner: Option<&str>,
-                               executor_id: Option<&str>, delete: bool) -> bool {
-        if owner.is_some_and(|name| !crate::users::has_active_term(&self.db, name)) {
-            log::warn!("拒绝向 worker 下发账号 {account_id} 配置：账号期限无效");
-            return false;
-        }
-        let mut conn = None;
-        if let Some(eid) = executor_id {
-            if let Some(c) = self.executors.lock().unwrap().get(eid) {
-                if owner.is_none() || c.owner.as_deref() == owner {
-                    conn = Some(c.clone());
-                }
-            }
-        }
-        if conn.is_none() {
-            if let Some(c) = self.bound_executor(account_id) {
-                if owner.is_none() || c.owner.as_deref() == owner {
-                    conn = Some(c);
-                }
-            }
-        }
-        if conn.is_none() {
-            conn = self.pick_executor(owner, executor_id);
-        }
-        let Some(conn) = conn else {
-            log::info!("无在线执行者，账号 {account_id} 密码暂存总控内存，待任务下发");
-            return false;
-        };
-        let ok = conn.send(json!({
-            "type": MSG_ACCOUNT_CONFIG, "account_id": account_id,
-            "username": username, "password": password, "delete": delete,
-        }));
-        log::info!("账号 {account_id} 配置下发执行者 {}（{}）", conn.executor_id,
-                   if delete { "删除" } else { "保存密码" });
-        ok
-    }
-
     pub fn dispatch_task(self: &Arc<Self>, task: &Value) -> bool {
         let owner = task["owner"].as_str().filter(|s| !s.is_empty());
         let preferred = task["preferred_executor"].as_str().filter(|s| !s.is_empty());
@@ -252,6 +211,7 @@ impl Scheduler {
         self.touch(executor_id);
         match msg["type"].as_str().unwrap_or("") {
             MSG_PONG => {}
+            "accounts_sync" => self.sync_worker_accounts(executor_id, &msg["accounts"]),
             MSG_BINDING => {
                 let account_id = msg["account_id"].as_i64().unwrap_or(0);
                 let conn = self.executors.lock().unwrap().get(executor_id).cloned();
@@ -280,6 +240,37 @@ impl Scheduler {
                 self.on_task_update(executor_id, msg);
             }
             other => { log::debug!("执行者 {executor_id} 未知消息: {other}"); }
+        }
+    }
+
+    fn sync_worker_accounts(&self, executor_id: &str, value: &Value) {
+        let Some(owner) = crate::users::user_of_executor(&self.db, executor_id) else { return };
+        if !crate::users::has_active_term(&self.db, &owner) { return; }
+        let accounts = value.as_array().cloned().unwrap_or_default();
+        let mut seen = Vec::new();
+        for account in accounts {
+            let account_name = account["account_name"].as_str().unwrap_or("").trim();
+            let worker_key = account["worker_key"].as_str().unwrap_or("").trim();
+            if account_name.is_empty() || worker_key.is_empty() { continue; }
+            seen.push(worker_key.to_string());
+            db::execute(&self.db,
+                "INSERT INTO accounts(username, owner, executor_id, external_id, enabled) VALUES(?,?,?,?,1) \
+                 ON CONFLICT(executor_id, external_id) WHERE external_id<>'' DO UPDATE SET username=excluded.username, \
+                 owner=excluded.owner, enabled=1, updated_at=datetime('now','localtime')",
+                &[&account_name, &owner, &executor_id, &worker_key]);
+        }
+        let existing = db::fetch_all(&self.db,
+            "SELECT id, external_id FROM accounts WHERE executor_id=? AND owner=? AND external_id<>''",
+            &[&executor_id, &owner]);
+        for row in existing {
+            let external = row["external_id"].as_str().unwrap_or("");
+            if !seen.iter().any(|value| value == external) {
+                let id = row["id"].as_i64().unwrap_or(0);
+                db::execute(&self.db,
+                    "UPDATE accounts SET enabled=0, status='idle', username='', updated_at=datetime('now','localtime') WHERE id=?",
+                    &[&id]);
+                db::execute(&self.db, "DELETE FROM inventory_items WHERE account_id=?", &[&id]);
+            }
         }
     }
 
@@ -395,7 +386,7 @@ impl Scheduler {
     pub fn dispatch_with_credentials(self: &Arc<Self>, task_row: &Value) -> bool {
         let account_id = task_row["account_id"].as_i64().unwrap_or(0);
         let Some(acc) = db::fetch_one(&self.db,
-            "SELECT username, server_id, owner, executor_id FROM accounts WHERE id=?",
+            "SELECT username, external_id, server_id, owner, executor_id FROM accounts WHERE id=? AND enabled=1",
             &[&account_id]) else {
             db::execute(&self.db, "UPDATE tasks SET status=?, message=? WHERE id=?",
                         &[&TASK_FAILED, &"账号不存在", &task_row["id"].as_i64().unwrap_or(0)]);
@@ -404,16 +395,14 @@ impl Scheduler {
         let mut task = task_row.clone();
         task["owner"] = acc["owner"].clone();
         let username = acc["username"].as_str().unwrap_or("").to_string();
-        let mut credentials = json!({
-            "username": username,
+        let credentials = json!({
+            "account_key": acc["external_id"],
+            "account_name": username,
             "server_id": if acc["server_id"].as_i64().unwrap_or(0) > 0 {
                 acc["server_id"].clone()
             } else { json!(1) },
             "token": "",
         });
-        if let Some(pwd) = self.account_passwords.lock().unwrap().get(&account_id) {
-            credentials["password"] = json!(pwd);
-        }
         task["credentials"] = credentials;
         self.dispatch_task(&task)
     }

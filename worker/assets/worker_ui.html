@@ -1,36 +1,31 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>执行者本机管理</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worker 管理</title>
 <style>
-body{font-family:system-ui,-apple-system,sans-serif;background:#101418;color:#dfe6ee;margin:0;padding:24px;max-width:640px}
-h1{font-size:18px}h2{font-size:15px;margin-top:24px}
-table{width:100%;border-collapse:collapse;margin-top:8px}
-td,th{padding:8px;border-bottom:1px solid #222a32;text-align:left;font-size:13px}
-.ok{color:#5ec26a}.no{color:#c25e5e}
-input{width:100%;padding:9px;background:#171d24;border:1px solid #2a3340;border-radius:6px;color:#dfe6ee;box-sizing:border-box}
-button{margin-top:8px;padding:9px 16px;background:#2f6fdd;border:0;border-radius:6px;color:#fff;cursor:pointer}
-#msg{margin-top:8px;font-size:13px;color:#9ab}
+body{font-family:system-ui,-apple-system,sans-serif;background:#101418;color:#dfe6ee;margin:0;padding:24px;max-width:760px}h1{font-size:20px}h2{font-size:16px;margin-top:28px}.card{background:#171d24;border:1px solid #2a3340;border-radius:9px;padding:16px;margin:12px 0}input{width:100%;padding:10px;background:#101418;border:1px solid #34404d;border-radius:6px;color:#dfe6ee;box-sizing:border-box;margin:5px 0 10px}button{padding:9px 14px;background:#2f6fdd;border:0;border-radius:6px;color:#fff;cursor:pointer}button.danger{background:#733b43}table{width:100%;border-collapse:collapse;margin:10px 0}td,th{padding:9px;border-bottom:1px solid #2a3340;text-align:left;font-size:13px}small,.muted{color:#9aa8b7}#msg{margin:10px 0;color:#9ab}.row{display:flex;gap:10px}.row>*{flex:1}
 </style>
 </head>
 <body>
-<h1>执行者本机管理</h1>
-<div id="state">加载中…</div>
-<h2>设置总控地址</h2>
-<input id="manage" placeholder="http://127.0.0.1:8800">
-<button onclick="saveManage()">保存</button>
-<div id="msg"></div>
+<h1>Worker 本机管理</h1>
+<div id="identity" class="muted">读取状态…</div>
+<section class="card"><h2>连接并注册到 manage</h2>
+<label>Manage 服务器地址</label><input id="manage" placeholder="http://127.0.0.1:8800">
+<label>注册密钥（在 manage 首页生成，10 分钟内有效）</label><input id="key" autocomplete="off">
+<button onclick="saveManage()">保存并注册</button><p class="muted">注册成功后 worker 会自动与生成密钥的 manage 账号绑定。保存后需重启 worker 建立连接。</p></section>
+<section class="card"><h2>本地游戏账号</h2>
+<div class="row"><div><label>账号名称（manage 显示）</label><input id="accountName" placeholder="例如：主号"></div><div><label>游戏账号</label><input id="username" placeholder="游戏登录账号"></div></div>
+<label>游戏密码（仅保存在本机）</label><input id="password" type="password">
+<button onclick="saveAccount()">保存账号</button>
+<table><thead><tr><th>账号名称</th><th>游戏账号</th><th>密码</th><th></th></tr></thead><tbody id="accounts"></tbody></table>
+</section><div id="msg"></div>
 <script>
-async function load(){const r=await(await fetch('/api/state')).json();
- document.getElementById('state').innerHTML='<h2>本机游戏账号（密码只存本机）</h2><table><tr><th>账号</th><th>密码</th></tr>'+
-  (r.accounts||[]).map(a=>`<tr><td>${a.username}</td><td class="${a.has_password?'ok':'no'}">${a.has_password?'已设置':'未设置'}</td></tr>`).join('')+
-  '</table><p>执行者 ID：<code>'+r.worker_id+'</code></p>';}
-async function saveManage(){const v=document.getElementById('manage').value;
- const r=await(await fetch('/api/manage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({manage_base:v})})).json();
- document.getElementById('msg').textContent=r.ok?'✓ 已保存，重启 worker 后生效':r.error;}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function load(){const r=await(await fetch('/api/state')).json();document.getElementById('identity').textContent=`Worker ID：${r.worker_id} · ${r.registered?'已注册':'未注册'}`;document.getElementById('manage').value=r.manage_base||'';document.getElementById('accounts').innerHTML=(r.accounts||[]).map(a=>`<tr><td>${esc(a.account_name)}</td><td>${esc(a.username)}</td><td>${a.has_password?'已设置':'未设置'}</td><td><button class="danger" onclick="delAccount('${encodeURIComponent(a.worker_key)}')">删除</button></td></tr>`).join('')||'<tr><td colspan="4">尚未添加本地账号</td></tr>';}
+async function call(url,body,method='POST'){const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return r.json();}
+async function saveManage(){const r=await call('/api/manage',{manage_base:document.getElementById('manage').value,registration_key:document.getElementById('key').value});document.getElementById('msg').textContent=r.ok?r.note:r.error;}
+async function saveAccount(){const r=await call('/api/accounts',{account_name:document.getElementById('accountName').value,username:document.getElementById('username').value,password:document.getElementById('password').value});document.getElementById('msg').textContent=r.ok?'本地账号已保存；manage 将在 worker 连接后同步账号名称':r.error;if(r.ok){document.getElementById('password').value='';load();}}
+async function delAccount(username){await call('/api/accounts/'+username,null,'DELETE');load();}
 load();
-</script>
-</body>
-</html>
+</script></body></html>

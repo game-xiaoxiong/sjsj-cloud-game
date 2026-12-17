@@ -17,22 +17,10 @@
     </header>
 
     <div class="bind-bar card" style="margin:10px 16px 0;padding:10px 14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-      <strong>执行者绑定</strong>
-      <span id="boundExec" style="font-size:12px;color:var(--muted)">加载中…</span>
-      <input id="bindId" placeholder="执行者 UUID（见 worker 日志 / data/worker_id.txt）" style="flex:1;min-width:220px">
-      <button class="btn xs primary" onclick="bindExec()">绑定此电脑</button>
-    </div>
-
-    <div id="userPanel" class="bind-bar card" style="display:none;margin:10px 16px 0;padding:10px 14px;gap:10px;flex-wrap:wrap;align-items:center">
-      <strong>用户管理（default）</strong>
-      <span id="userList" style="font-size:12px;color:var(--muted)"></span>
-      <input id="newUser" placeholder="新用户名" style="width:120px">
-      <input id="newPass" type="password" placeholder="密码" style="width:120px">
-      <input id="newDays" type="number" value="7" min="1" title="有效天数" style="width:80px">
-      <button class="btn xs primary" onclick="createUser()">创建用户</button>
-      <input id="renewUser" placeholder="用户名" style="width:120px">
-      <input id="renewDays" type="number" value="30" min="1" title="续费天数" style="width:80px">
-      <button class="btn xs" onclick="renewUser()">续费</button>
+      <strong>Worker 注册</strong>
+      <span id="boundExec" style="font-size:12px;color:var(--muted);flex:1">尚未连接 worker</span>
+      <button class="btn xs primary" onclick="createWorkerKey()">生成 worker 注册密钥</button>
+      <code id="workerKey" style="user-select:all"></code>
     </div>
 
     <div class="console-body">
@@ -40,23 +28,13 @@
       <section class="panel col-accounts">
         <div class="panel-head">
           <h2>账号列表</h2>
-          <button class="btn xs" id="toggleAdd">＋ 添加</button>
-        </div>
-        <div class="acc-add-form" id="addForm" style="display:none">
-          <input id="addUser" placeholder="账号名（4399）">
-          <input id="addPass" type="password" placeholder="密码（仅存执行者本地）">
-          <select id="addExec"><option value="">自动选择执行者</option></select>
-          <div class="acc-add-row">
-            <button class="btn xs primary" id="addOk" style="flex:1">确认添加</button>
-            <button class="btn xs ghost" id="addCancel">取消</button>
-          </div>
         </div>
         <div class="panel-body">
           <div class="acc-list" id="accList">
-            <div class="empty">加载账号中…</div>
+          <div class="empty">加载 worker 同步的账号中…</div>
           </div>
         </div>
-        <div class="panel-foot" id="accFoot">共 0 个账号 · 在线 0</div>
+        <div class="panel-foot" id="accFoot">游戏账号由 worker 本机管理页维护</div>
       </section>
 
       <!-- 中：功能列表 -->
@@ -168,7 +146,7 @@
     }
     function renderAccounts(){
       const box = document.getElementById('accList');
-      if(!accounts.length){ box.innerHTML = '<div class="empty">暂无账号，点右上角添加</div>'; }
+        if(!accounts.length){ box.innerHTML = '<div class="empty">暂无已绑定账号。请先在 worker 本机管理页（默认端口 8766）添加游戏账号并完成 worker 注册。</div>'; }
       else {
         box.innerHTML = accounts.map(a => {
           const st = a.status || 'idle';
@@ -180,7 +158,6 @@
               <div class="acc-name">${esc(a.username)}</div>
               <div class="acc-meta">${st === 'online' ? '在线' : (st === 'error' ? '异常' : '离线')}${a.remark ? ' · ' + esc(a.remark) : ''}</div>
             </div>
-            <button class="acc-del" title="删除" onclick="event.stopPropagation();delAcc(${a.id})">✕</button>
           </div>`;
         }).join('');
       }
@@ -192,37 +169,11 @@
     }
     function selectAcc(id){ selectedId = Number(id); renderAccounts(); scrollToPanel('.col-features'); }
 
-    // ===== 账号增删 =====
-    document.getElementById('toggleAdd').addEventListener('click', () => {
-      document.getElementById('addForm').style.display = 'block';
-      document.getElementById('addUser').focus();
-    });
-    document.getElementById('addCancel').addEventListener('click', () => {
-      document.getElementById('addForm').style.display = 'none';
-    });
-    document.getElementById('addOk').addEventListener('click', async () => {
-      const username = document.getElementById('addUser').value.trim();
-      const password = document.getElementById('addPass').value;
-      if(!username) return toast('请输入账号名');
-      const r = await fetch('/api/accounts', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({username, password, remark:'', server_id:1,
-                             executor_id:document.getElementById('addExec').value})});
-      const j = await r.json();
-      if(j.ok){ toast('账号已添加'); document.getElementById('addForm').style.display='none';
-        document.getElementById('addUser').value=''; document.getElementById('addPass').value='';
-        loadAccounts(); }
-      else toast('添加失败：' + (j.error||''));
-    });
-    async function delAcc(id){
-      if(!confirm('确认删除该账号？')) return;
-      await fetch(`/api/accounts/${id}`, {method:'DELETE'});
-      if(selectedId === id) selectedId = null;
-      toast('已删除'); loadAccounts();
-    }
-
     // ===== 功能执行 =====
     function requireAccount(){
       if(!selectedId){ toast('请先在最左侧选择一个账号'); return false; }
+      const account = accounts.find(a => Number(a.id) === selectedId);
+      if(!account || !account.executor_id){ toast('该账号尚未绑定 worker，请先在 worker 本机管理页添加并完成注册'); return false; }
       return true;
     }
     async function runAction(action){
@@ -329,11 +280,10 @@
         const j = await (await fetch('/api/status')).json();
         const exes = j.executors || [];
         document.getElementById('execEnv').textContent = exes.length ? `执行者在线：${exes.length} 个` : '执行者：无在线（任务将排队）';
-        const sel = document.getElementById('addExec');
-        const cur = sel.value;
-        sel.innerHTML = '<option value="">自动选择执行者</option>' + exes.map(e =>
-          `<option value="${esc(e.executor_id)}">${esc(e.name || e.executor_id)} · ${esc(e.owner || '未绑定')}</option>`).join('');
-        sel.value = cur;
+        const own = exes.filter(e => e.owner === document.getElementById('userEnv').textContent.replace('平台账号：',''));
+        document.getElementById('boundExec').textContent = own.length
+          ? `已注册并绑定 ${own.length} 个 worker：${own.map(e=>e.name||e.executor_id).join('、')}`
+          : '尚未连接 worker：在 worker 本机输入 manage 地址和注册密钥';
       } catch(e){
         document.getElementById('execEnv').textContent = '执行者：总控不可达';
       }
@@ -346,65 +296,24 @@
         document.getElementById('userEnv').textContent = j.ok
           ? `平台账号：${j.username}${j.expired_at ? '' : '（永久有效）'}`
           : '平台账号：未登录';
-        if(j.ok && j.is_default){
-          document.getElementById('userPanel').style.display = 'flex';
-          loadUsers();
-        }
         if(!j.ok){ location.href='/login'; }
       } catch(e){}
     }
-    async function loadBindings(){
-      try {
-        const j = await (await fetch('/api/executors')).json();
-        const ids = (j.executors || []).map(e => e.executor_id);
-        document.getElementById('boundExec').textContent = ids.length
-          ? '已绑定：' + ids.join('、') : '尚未绑定执行者';
-      } catch(e){}
-    }
-    async function bindExec(){
-      const id = document.getElementById('bindId').value.trim();
-      if(!id) return alert('请输入执行者 UUID');
-      const r = await fetch('/api/executors/bind', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({executor_id:id})});
+    async function createWorkerKey(){
+      const r = await fetch('/api/workers/registration-key',{method:'POST'});
       const j = await r.json();
-      alert(j.ok ? '绑定成功' : ('绑定失败：' + (j.error || '')));
-      if(j.ok){ document.getElementById('bindId').value=''; loadBindings(); }
+      if(!j.ok){ toast(j.error||'生成密钥失败'); return; }
+      document.getElementById('workerKey').textContent = j.key;
+      toast('密钥已生成，有效期 10 分钟；请立即粘贴到 worker 本机管理页');
     }
     async function logout(){
       await fetch('/api/web/logout', {method:'POST'});
       location.href = '/login';
     }
-    async function loadUsers(){
-      try {
-        const j = await (await fetch('/api/users')).json();
-        document.getElementById('userList').textContent = (j.users || []).map(u =>
-          `${u.username}${u.is_default ? '(默认)' : (u.expired_at ? '·至' + new Date(u.expired_at*1000).toLocaleDateString() : '·永久')}`
-        ).join('、');
-      } catch(e){}
-    }
-    async function createUser(){
-      const username = document.getElementById('newUser').value.trim();
-      const password = document.getElementById('newPass').value;
-      const days = Number(document.getElementById('newDays').value || 7);
-      if(!username || !password) return alert('请填写用户名和密码');
-      const j = await (await fetch('/api/users', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({username, password, expired_at: Math.floor(Date.now()/1000) + days*86400})})).json();
-      alert(j.ok ? '用户已创建' : ('失败：' + (j.error||'')));
-      if(j.ok){ document.getElementById('newUser').value=''; document.getElementById('newPass').value=''; loadUsers(); }
-    }
-    async function renewUser(){
-      const username = document.getElementById('renewUser').value.trim();
-      const days = Number(document.getElementById('renewDays').value || 30);
-      if(!username) return alert('请填写用户名');
-      const j = await (await fetch(`/api/users/${username}/expire`, {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({expired_at: Math.floor(Date.now()/1000) + days*86400})})).json();
-      alert(j.ok ? '已续费' : ('失败：' + (j.error||'')));
-      if(j.ok) loadUsers();
-    }
 
     // ===== 启动 =====
     (function init(){
-      loadMe(); loadBindings(); loadAccounts(); loadTasks(); loadStatus();
+      loadMe(); loadAccounts(); loadTasks(); loadStatus();
       setInterval(loadAccounts, 3000);
       setInterval(loadTasks, 3000);
       setInterval(loadStatus, 8000);

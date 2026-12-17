@@ -46,6 +46,22 @@ pub fn worker_ui_port() -> u16 {
     read_env("SJSJ_WORKER_UI_PORT").and_then(|v| v.parse().ok()).unwrap_or(8766)
 }
 
+pub fn worker_config() -> serde_json::Value {
+    let path = data_dir().join("worker_config.json");
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}))
+}
+
+pub fn save_worker_config(value: &serde_json::Value) -> Result<(), String> {
+    let path = data_dir().join("worker_config.json");
+    std::fs::write(&path, serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn now_ts() -> i64 {
     SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -68,39 +84,8 @@ pub const MSG_BINDING: &str = "binding";
 pub const MSG_UNBINDING: &str = "unbinding";
 pub const MSG_PING: &str = "ping";
 pub const MSG_PONG: &str = "pong";
-pub const MSG_ACCOUNT_CONFIG: &str = "account_config";
 
 pub const TASK_RUNNING: &str = "running";
-
-// ---------------------------------------------------------------------------
-// worker token（与 manage 共享密钥文件，运行时约定）
-// ---------------------------------------------------------------------------
-pub fn worker_token() -> String {
-    static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| {
-        if let Some(v) = read_env("SJSJ_WORKER_TOKEN") {
-            return v;
-        }
-        let path = data_dir().join("worker_token");
-        if let Ok(s) = std::fs::read_to_string(&path) {
-            if !s.trim().is_empty() {
-                return s.trim().to_string();
-            }
-        }
-        use rand::RngCore;
-        let mut b = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut b);
-        let v: String = b.iter().map(|x| format!("{x:02x}")).collect();
-        let _ = std::fs::write(&path, &v);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
-        v
-    })
-    .clone()
-}
 
 // ---------------------------------------------------------------------------
 // 任务执行日志

@@ -85,7 +85,6 @@ pub const MSG_BINDING: &str = "binding";
 pub const MSG_UNBINDING: &str = "unbinding";
 pub const MSG_PING: &str = "ping";
 pub const MSG_PONG: &str = "pong";
-pub const MSG_ACCOUNT_CONFIG: &str = "account_config";
 
 // ---------------------------------------------------------------------------
 // 密钥持久化
@@ -116,11 +115,6 @@ fn persisted_secret(env_name: &str, filename: &str) -> String {
 pub fn jwt_secret() -> String {
     static V: OnceLock<String> = OnceLock::new();
     V.get_or_init(|| persisted_secret("SJSJ_JWT_SECRET", "jwt_secret")).clone()
-}
-
-pub fn worker_token() -> String {
-    static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| persisted_secret("SJSJ_WORKER_TOKEN", "worker_token")).clone()
 }
 
 pub const DEFAULT_USERNAME: &str = "default";

@@ -86,6 +86,28 @@ impl Scheduler {
         }
     }
 
+    /// Expiration removal also revokes cached routing state for already connected workers.
+    pub fn revoke_user(&self, username: &str) {
+        let executor_ids: Vec<String> = crate::users::list_executors_for_user(&self.db, username)
+            .iter().filter_map(|row| row["executor_id"].as_str().map(str::to_owned)).collect();
+        db::execute(&self.db, "DELETE FROM executor_bindings WHERE username=?", &[&username]);
+        let account_ids: Vec<i64> = db::fetch_all(&self.db,
+            "SELECT id FROM accounts WHERE owner=?", &[&username])
+            .iter().filter_map(|row| row["id"].as_i64()).collect();
+        let mut bindings = self.bindings.lock().unwrap();
+        for account_id in &account_ids { bindings.remove(account_id); }
+        drop(bindings);
+        let mut executors = self.executors.lock().unwrap();
+        for (executor_id, conn) in executors.iter_mut() {
+            if conn.owner.as_deref() == Some(username) || executor_ids.contains(executor_id) {
+                conn.owner = None;
+            }
+            let mut accounts = conn.accounts.lock().unwrap();
+            for account_id in &account_ids { accounts.remove(account_id); }
+        }
+        log::info!("已撤销账号 {username} 的 worker 绑定和路由状态");
+    }
+
     pub fn touch(&self, executor_id: &str) {
         if let Some(c) = self.executors.lock().unwrap().get(executor_id) {
             *c.last_seen.lock().unwrap() = Instant::now();
@@ -142,6 +164,10 @@ impl Scheduler {
     pub fn push_account_config(&self, account_id: i64, username: &str,
                                password: Option<&str>, owner: Option<&str>,
                                executor_id: Option<&str>, delete: bool) -> bool {
+        if owner.is_some_and(|name| !crate::users::has_active_term(&self.db, name)) {
+            log::warn!("拒绝向 worker 下发账号 {account_id} 配置：账号期限无效");
+            return false;
+        }
         let mut conn = None;
         if let Some(eid) = executor_id {
             if let Some(c) = self.executors.lock().unwrap().get(eid) {
@@ -178,6 +204,10 @@ impl Scheduler {
         let preferred = task["preferred_executor"].as_str().filter(|s| !s.is_empty());
         let account_id = task["account_id"].as_i64().unwrap_or(0);
         let task_id = task["id"].as_i64().unwrap_or(0);
+        if owner.is_none_or(|name| !crate::users::has_active_term(&self.db, name)) {
+            log::warn!("拒绝下发任务 {task_id}：任务所有者无有效期限");
+            return false;
+        }
 
         let mut conn = self.bound_executor(account_id);
         if let Some(ref c) = conn {

@@ -3,6 +3,7 @@
 mod api;
 mod common;
 mod db;
+mod frontend;
 mod scheduler;
 mod users;
 

@@ -215,7 +215,7 @@
     });
     async function delAcc(id){
       if(!confirm('确认删除该账号？')) return;
-      await fetch(`/api/accounts/${id}/delete`, {method:'POST'});
+      await fetch(`/api/accounts/${id}`, {method:'DELETE'});
       if(selectedId === id) selectedId = null;
       toast('已删除'); loadAccounts();
     }

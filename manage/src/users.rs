@@ -45,65 +45,22 @@ pub fn verify_password(password: &str, salt: &[u8], digest: &[u8]) -> bool {
         && computed.iter().zip(digest.iter()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
 }
 
-fn write_default_password_file(password: &str) {
-    let path = data_dir().join("default_password.txt");
-    let _ = std::fs::write(&path, format!("{password}\n"));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
-    log::warn!("default 用户密码已写入 {}（权限 600）", path.display());
-}
-
 pub fn ensure_default_user(db: &Db) {
-    let env_pwd = read_env("SJSJ_DEFAULT_PASSWORD").unwrap_or_default();
-    let rows = db::fetch_all(db, "SELECT id FROM users WHERE username=?", &[&DEFAULT_USERNAME]);
-    if !rows.is_empty() {
-        if env_pwd.is_empty() {
-            if let Some(row) = db::fetch_one(db,
-                "SELECT password_salt, password_hash FROM users WHERE username=?",
-                &[&DEFAULT_USERNAME]) {
-                let salt = row["password_salt"].as_array().map(|a|
-                    a.iter().filter_map(|v| v.as_i64().map(|x| x as u8)).collect::<Vec<u8>>()).unwrap_or_default();
-                let hash = row["password_hash"].as_array().map(|a|
-                    a.iter().filter_map(|v| v.as_i64().map(|x| x as u8)).collect::<Vec<u8>>()).unwrap_or_default();
-                if verify_password(DEFAULT_USERNAME_PASSWORD, &salt, &hash) {
-                    // 弱口令 → 轮换
-                    let pwd = rand_string(16);
-                    let (salt, digest) = hash_password(&pwd);
-                    db::execute(db,
-                        "UPDATE users SET password_salt=?, password_hash=?, \
-                         updated_at=datetime('now','localtime') WHERE username=?",
-                        &[&salt, &digest, &DEFAULT_USERNAME]);
-                    write_default_password_file(&pwd);
-                    log::warn!("default 用户仍在使用内置弱口令，已自动轮换为随机密码");
-                }
-            }
-        }
-        return;
-    }
-    let password = if env_pwd.is_empty() { rand_string(16) } else { env_pwd.clone() };
-    let (salt, digest) = hash_password(&password);
+    let (salt, digest) = hash_password(DEFAULT_USERNAME_PASSWORD);
     db::execute(db,
         "INSERT INTO users(username, password_salt, password_hash, expired_at, is_default, \
-         created_at, updated_at) VALUES(?,?,?,0,1,datetime('now','localtime'),datetime('now','localtime'))",
+         created_at, updated_at) VALUES(?,?,?,0,1,datetime('now','localtime'),datetime('now','localtime')) \
+         ON CONFLICT(username) DO UPDATE SET password_salt=excluded.password_salt, \
+         password_hash=excluded.password_hash, expired_at=0, is_default=1, \
+         updated_at=datetime('now','localtime')",
         &[&DEFAULT_USERNAME, &salt, &digest]);
-    if env_pwd.is_empty() {
-        write_default_password_file(&password);
-    }
-    log::info!("已创建 default 用户（无过期时间）");
+    // 旧版本可能给 default 绑过 worker；无限期账号不能保留 worker 绑定。
+    db::execute(db, "DELETE FROM executor_bindings WHERE username=?", &[&DEFAULT_USERNAME]);
+    log::info!("测试账号 default 已就绪（永久有效）");
 }
 
 // 内置弱口令（DEFAULT_PASSWORD 常量："default"）
 const DEFAULT_USERNAME_PASSWORD: &str = "default";
-
-fn rand_string(n: usize) -> String {
-    use rand::Rng;
-    const CH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut rng = rand::thread_rng();
-    (0..n).map(|_| CH[rng.gen_range(0..CH.len())] as char).collect()
-}
 
 pub fn authenticate(db: &Db, username: &str, password: &str) -> Option<Value> {
     let user = db::fetch_one(db, "SELECT * FROM users WHERE username=?", &[&username])?;
@@ -127,6 +84,12 @@ pub fn get_user(db: &Db, username: &str) -> Option<Value> {
     db::fetch_one(db, "SELECT * FROM users WHERE username=?", &[&username])
 }
 
+/// 只有设置了未来到期时间的用户可以把任务或凭据下发给 worker。
+pub fn has_active_term(db: &Db, username: &str) -> bool {
+    get_user(db, username).and_then(|u| u["expired_at"].as_i64())
+        .is_some_and(|expired_at| expired_at > now_ts())
+}
+
 pub fn user_of_executor(db: &Db, executor_id: &str) -> Option<String> {
     db::fetch_one(db, "SELECT username FROM executor_bindings WHERE executor_id=?",
                   &[&executor_id])
@@ -134,8 +97,8 @@ pub fn user_of_executor(db: &Db, executor_id: &str) -> Option<String> {
 }
 
 pub fn bind_executor(db: &Db, username: &str, executor_id: &str) -> Result<(), String> {
-    if get_user(db, username).is_none() {
-        return Err("用户不存在".into());
+    if !has_active_term(db, username) {
+        return Err("账号没有有效期限，不能绑定 worker；请使用有期限的账号".into());
     }
     if let Some(existing) = user_of_executor(db, executor_id) {
         if existing != username {
@@ -186,6 +149,21 @@ pub fn update_expiration(db: &Db, username: &str, expired_at: i64) -> Option<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn memory_db() -> Db {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE users (
+            id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_salt BLOB NOT NULL,
+            password_hash BLOB NOT NULL, expired_at INTEGER NOT NULL DEFAULT 0,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+        ); CREATE TABLE executor_bindings (
+            id INTEGER PRIMARY KEY, executor_id TEXT UNIQUE NOT NULL, username TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT ''
+        );") .unwrap();
+        Arc::new(Mutex::new(conn))
+    }
 
     #[test]
     fn pbkdf2_kat() {
@@ -201,5 +179,36 @@ mod tests {
         let (salt, hash) = hash_password("secret");
         assert!(verify_password("secret", &salt, &hash));
         assert!(!verify_password("wrong", &salt, &hash));
+    }
+
+    #[test]
+    fn default_test_account_is_fixed_and_permanent() {
+        let db = memory_db();
+        ensure_default_user(&db);
+        assert!(authenticate(&db, "default", "default").is_some());
+        let (salt, hash) = hash_password("changed");
+        db::execute(&db,
+            "UPDATE users SET password_salt=?, password_hash=?, expired_at=123, is_default=0 WHERE username=?",
+            &[&salt, &hash, &DEFAULT_USERNAME]);
+        ensure_default_user(&db);
+        assert!(authenticate(&db, "default", "default").is_some());
+        let row = get_user(&db, "default").unwrap();
+        assert_eq!(row["expired_at"].as_i64(), Some(0));
+        assert_eq!(row["is_default"].as_i64(), Some(1));
+    }
+
+    #[test]
+    fn only_finite_unexpired_users_can_bind_workers() {
+        let db = memory_db();
+        ensure_default_user(&db);
+        assert!(!has_active_term(&db, "default"));
+        assert!(bind_executor(&db, "default", "exec-default").is_err());
+        let expiry = now_ts() + 3600;
+        create_user(&db, "trial", "pass", Some(expiry)).unwrap();
+        assert!(has_active_term(&db, "trial"));
+        assert!(bind_executor(&db, "trial", "exec-trial").is_ok());
+        update_expiration(&db, "trial", 0).unwrap();
+        assert!(!has_active_term(&db, "trial"));
+        assert!(bind_executor(&db, "trial", "exec-trial-2").is_err());
     }
 }

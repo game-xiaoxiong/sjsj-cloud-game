@@ -13,9 +13,14 @@ pub fn read_env(key: &str) -> Option<String> {
     if v.is_empty() { None } else { Some(v) }
 }
 
-pub fn master_host() -> String { read_env("SJSJ_MASTER_HOST").unwrap_or_else(|| "127.0.0.1".into()) }
+pub fn master_host() -> String { read_env("SJSJ_MASTER_HOST").unwrap_or_else(|| "0.0.0.0".into()) }
 pub fn master_port() -> u16 {
     read_env("SJSJ_MASTER_PORT").and_then(|v| v.parse().ok()).unwrap_or(MASTER_PORT)
+}
+
+/// UI 内部调用同一进程的 API，只连接回环地址，公开入口仍只有 master_port。
+pub fn internal_base_url() -> String {
+    format!("http://127.0.0.1:{}", master_port())
 }
 
 // ---------------------------------------------------------------------------

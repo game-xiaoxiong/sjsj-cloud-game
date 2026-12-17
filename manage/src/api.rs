@@ -17,6 +17,7 @@ use crate::users;
 pub struct AppState {
     pub db: Db,
     pub sched: Arc<Scheduler>,
+    pub http: reqwest::Client,
 }
 
 fn bad(msg: &str, code: u16) -> Response {
@@ -32,8 +33,13 @@ fn ok_json(v: Value) -> Response {
 // 鉴权
 // ---------------------------------------------------------------------------
 fn current_user(state: &AppState, headers: &HeaderMap) -> Option<Value> {
-    let auth = headers.get("authorization")?.to_str().ok()?;
-    let token = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))?;
+    let token = headers.get("authorization").and_then(|auth| auth.to_str().ok())
+        .and_then(|auth| auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")))
+        .or_else(|| headers.get("cookie").and_then(|cookie| cookie.to_str().ok())
+            .and_then(|cookie| cookie.split(';').find_map(|item| {
+                let (key, value) = item.trim().split_once('=')?;
+                (key == "sjsj_token").then_some(value)
+            })))?;
     let payload = verify_jwt(token)?;
     let username = payload.get("sub")?.as_str()?;
     let user = users::get_user(&state.db, username)?;
@@ -46,6 +52,15 @@ fn current_user(state: &AppState, headers: &HeaderMap) -> Option<Value> {
 
 fn is_default(user: &Value) -> bool {
     user["is_default"].as_i64().unwrap_or(0) != 0
+}
+
+fn can_send_to_worker(state: &AppState, user: &Value) -> bool {
+    user["username"].as_str().is_some_and(|name| users::has_active_term(&state.db, name))
+}
+
+fn worker_term_required(state: &AppState, user: &Value) -> Option<Response> {
+    (!can_send_to_worker(state, user)).then(||
+        bad("账号没有有效期限，不能绑定 worker 或发送指令", 403))
 }
 
 fn can_access(user: &Value, owner: Option<&str>) -> bool {
@@ -89,17 +104,16 @@ async fn api_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
     }))
 }
 
-async fn api_register(State(state): State<Arc<AppState>>, headers: HeaderMap,
+async fn api_register(State(state): State<Arc<AppState>>,
                        axum::Json(body): axum::Json<Value>) -> Response {
-    let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
-    if !is_default(&user) {
-        return bad("仅 default 账号可操作", 403);
-    }
     let username = body["username"].as_str().unwrap_or("").trim().to_string();
     let password = body["password"].as_str().unwrap_or("").to_string();
-    let expired_at = body["expired_at"].as_i64()
-        .filter(|t| *t > 0)
-        .unwrap_or_else(|| now_ts() + DEFAULT_JWT_TTL);
+    let confirm = body["confirm_password"].as_str().unwrap_or("");
+    if password != confirm {
+        return bad("两次输入的密码不一致", 400);
+    }
+    // 注册账号使用有限期限；default 测试账号单独永久有效。
+    let expired_at = now_ts() + 7 * 86400;
     match users::create_user(&state.db, &username, &password, Some(expired_at)) {
         Ok(u) => ok_json(json!({"ok": true, "user": {
             "username": u["username"], "expired_at": u["expired_at"].as_i64().unwrap_or(0),
@@ -118,17 +132,42 @@ async fn api_users_list(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     ok_json(json!({"ok": true, "users": rows}))
 }
 
+async fn api_user_create_admin(State(state): State<Arc<AppState>>, headers: HeaderMap,
+                               axum::Json(body): axum::Json<Value>) -> Response {
+    let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
+    if !is_default(&user) { return bad("仅 default 账号可操作", 403); }
+    let username = body["username"].as_str().unwrap_or("").trim().to_string();
+    let password = body["password"].as_str().unwrap_or("").to_string();
+    let expired_at = body["expired_at"].as_i64().filter(|t| *t > now_ts())
+        .unwrap_or_else(|| now_ts() + 7 * 86400);
+    match users::create_user(&state.db, &username, &password, Some(expired_at)) {
+        Ok(created) => ok_json(json!({"ok": true, "user": {
+            "username": created["username"],
+            "expired_at": created["expired_at"].as_i64().unwrap_or(0),
+        }})),
+        Err(e) => bad(&e, 400),
+    }
+}
+
 async fn api_user_expire(State(state): State<Arc<AppState>>, headers: HeaderMap,
                          Path(name): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
     if !is_default(&user) {
         return bad("仅 default 账号可操作", 403);
     }
+    if name == DEFAULT_USERNAME {
+        return bad("default 测试账号永久有效，不能设置期限", 400);
+    }
     let expired_at = body["expired_at"].as_i64().unwrap_or(0);
     match users::update_expiration(&state.db, &name, expired_at) {
-        Some(u) => ok_json(json!({"ok": true, "user": {
-            "username": u["username"], "expired_at": u["expired_at"].as_i64().unwrap_or(0),
-            "is_default": is_default(&u)}})),
+        Some(u) => {
+            if !users::has_active_term(&state.db, &name) {
+                state.sched.revoke_user(&name);
+            }
+            ok_json(json!({"ok": true, "user": {
+                "username": u["username"], "expired_at": u["expired_at"].as_i64().unwrap_or(0),
+                "is_default": is_default(&u)}}))
+        }
         None => bad("用户不存在", 404),
     }
 }
@@ -142,6 +181,7 @@ async fn api_executors_list(State(state): State<Arc<AppState>>, headers: HeaderM
 async fn api_executors_bind(State(state): State<Arc<AppState>>, headers: HeaderMap,
                             axum::Json(body): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
+    if let Some(response) = worker_term_required(&state, &user) { return response; }
     let eid = body["executor_id"].as_str().unwrap_or("").trim();
     if eid.is_empty() {
         return bad("executor_id 不能为空", 400);
@@ -211,6 +251,11 @@ async fn api_accounts_list(State(state): State<Arc<AppState>>, headers: HeaderMa
 async fn api_account_create(State(state): State<Arc<AppState>>, headers: HeaderMap,
                             axum::Json(data): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
+    if !can_send_to_worker(&state, &user)
+        && (data["password"].as_str().is_some_and(|p| !p.is_empty())
+            || data["executor_id"].as_str().is_some_and(|id| !id.is_empty())) {
+        return bad("账号没有有效期限，不能向 worker 下发凭据或绑定执行者", 403);
+    }
     let username = data["username"].as_str().unwrap_or("").trim().to_string();
     if username.is_empty() {
         return bad("游戏账号不能为空", 400);
@@ -247,6 +292,11 @@ async fn api_account_update(State(state): State<Arc<AppState>>, headers: HeaderM
     };
     if !can_access(&user, acc["owner"].as_str()) {
         return bad("不是你的账号", 403);
+    }
+    if !can_send_to_worker(&state, &user)
+        && (data["password"].as_str().is_some_and(|p| !p.is_empty())
+            || data["executor_id"].as_str().is_some_and(|id| !id.is_empty())) {
+        return bad("账号没有有效期限，不能向 worker 下发凭据或绑定执行者", 403);
     }
     let mut sets: Vec<String> = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -312,6 +362,7 @@ async fn api_account_delete(State(state): State<Arc<AppState>>, headers: HeaderM
 async fn api_task_create(State(state): State<Arc<AppState>>, headers: HeaderMap,
                          axum::Json(data): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
+    if let Some(response) = worker_term_required(&state, &user) { return response; }
     let account_id = data["account_id"].as_i64().unwrap_or(0);
     let action = data["action"].as_str().unwrap_or("");
     let Some(acc) = db::fetch_one(&state.db, "SELECT * FROM accounts WHERE id=?", &[&account_id]) else {
@@ -381,6 +432,7 @@ async fn api_task_get(State(state): State<Arc<AppState>>, headers: HeaderMap,
 async fn api_account_login(State(state): State<Arc<AppState>>, headers: HeaderMap,
                            Path(id): Path<i64>, axum::Json(body): axum::Json<Value>) -> Response {
     let Some(user) = current_user(&state, &headers) else { return bad("未登录", 401) };
+    if let Some(response) = worker_term_required(&state, &user) { return response; }
     let Some(acc) = db::fetch_one(&state.db, "SELECT * FROM accounts WHERE id=?", &[&id]) else {
         return bad("账号不存在", 404);
     };
@@ -534,16 +586,18 @@ pub async fn run_server() {
     let state = Arc::new(AppState {
         db: db.clone(),
         sched: Scheduler::new(db),
+        http: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20)).build().unwrap(),
     });
     // 后台循环
     tokio::spawn(state.sched.clone().background_loop());
 
-    let app = Router::new()
+    let api = Router::new()
         .route("/ws", get(ws_endpoint))
         .route("/api/auth/login", post(api_login))
         .route("/api/auth/me", get(api_me))
         .route("/api/auth/register", post(api_register))
-        .route("/api/users", get(api_users_list))
+        .route("/api/users", get(api_users_list).post(api_user_create_admin))
         .route("/api/users/{name}/expire", post(api_user_expire))
         .route("/api/executors", get(api_executors_list))
         .route("/api/executors/bind", post(api_executors_bind))
@@ -557,6 +611,7 @@ pub async fn run_server() {
         .route("/api/inventory", get(api_inventory))
         .route("/api/logs", get(api_logs))
         .with_state(state.clone());
+    let app = api.merge(crate::frontend::router(state.clone()));
 
     let host = master_host();
     let port = master_port();

@@ -125,7 +125,7 @@ async function loginAccount(id, captcha){
 }
 async function delAccount(id){
   if(!confirm('确认删除账号及其所有背包/日志数据？')) return;
-  await fetch(`/api/accounts/${id}/delete`, {method:'POST'});
+  await fetch(`/api/accounts/${id}`, {method:'DELETE'});
   toast('已删除'); setTimeout(()=>location.reload(), 400);
 }
 document.getElementById('cfgAccount').addEventListener('change', e => {
@@ -145,7 +145,7 @@ async function saveAccountCfg(){
   const body = {server_id: Number(document.getElementById('cfgServer').value)};
   const pw = document.getElementById('cfgPassword').value;
   if(pw) body.password = pw;
-  const r = await fetch(`/api/accounts/${id}/update`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const r = await fetch(`/api/accounts/${id}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
   toast((await r.json()).ok ? '配置已保存' : '保存失败');
 }
 </script>

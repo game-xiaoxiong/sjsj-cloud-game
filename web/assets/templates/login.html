@@ -19,28 +19,45 @@
     <div class="brand"><span class="brand-mark">SJ</span><span class="brand-name">神将世界云管理</span></div>
     <h1>登录管理平台</h1>
     <form id="form">
-      <label>管理服务器地址
-        <input id="manage" placeholder="http://127.0.0.1:8800" value="{{ default_manage }}" required>
-      </label>
-      <label>平台账号 <input id="username" autocomplete="username" value="default" required></label>
+      <label>平台账号 <input id="username" autocomplete="username" required></label>
       <label>密码 <input id="password" type="password" autocomplete="current-password" required></label>
       <button class="btn primary" type="submit">登 录</button>
     </form>
-    <div class="login-tip">平台账号 default 的初始密码见服务端 data/default_password.txt（安全加固后已不再使用默认口令）。登录后可绑定执行者电脑。</div>
+    <button id="showRegister" class="btn" type="button" style="width:100%;margin-top:10px">创建新账号</button>
+    <form id="registerForm" style="display:none">
+      <h2>创建账号</h2>
+      <label>账号 <input id="newUsername" autocomplete="username" required minlength="2"></label>
+      <label>密码 <input id="newPassword" type="password" autocomplete="new-password" required minlength="4"></label>
+      <label>确认密码 <input id="confirmPassword" type="password" autocomplete="new-password" required minlength="4"></label>
+      <button class="btn primary" type="submit">创建账号</button>
+      <button id="cancelRegister" class="btn" type="button">返回登录</button>
+    </form>
+    <div class="login-tip">登录后可绑定执行者电脑。</div>
     <div id="err" class="login-tip" style="color:#f2635f"></div>
   </div>
   <script>
-    document.getElementById('manage').value = localStorage.getItem('sjsj_manage') || document.getElementById('manage').value;
     document.getElementById('form').addEventListener('submit', async e => {
       e.preventDefault();
-      const manage = document.getElementById('manage').value.trim().replace(/\/+$/, '');
-      localStorage.setItem('sjsj_manage', manage);
       const r = await fetch('/api/web/login', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({manage_base:manage, username:document.getElementById('username').value.trim(),
+        body:JSON.stringify({username:document.getElementById('username').value.trim(),
                              password:document.getElementById('password').value})});
       const j = await r.json();
       if(j.ok){ location.href = '/'; }
       else { document.getElementById('err').textContent = j.error || '登录失败'; }
+    });
+    const registerForm = document.getElementById('registerForm');
+    document.getElementById('showRegister').onclick = () => { registerForm.style.display='block'; document.getElementById('form').style.display='none'; document.getElementById('showRegister').style.display='none'; };
+    document.getElementById('cancelRegister').onclick = () => { registerForm.style.display='none'; document.getElementById('form').style.display='block'; document.getElementById('showRegister').style.display='block'; };
+    registerForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const password = document.getElementById('newPassword').value;
+      const confirm = document.getElementById('confirmPassword').value;
+      if(password !== confirm){ document.getElementById('err').textContent='两次输入的密码不一致'; return; }
+      const r = await fetch('/api/web/register', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({username:document.getElementById('newUsername').value.trim(), password, confirm_password:confirm})});
+      const j = await r.json();
+      if(j.ok){ document.getElementById('err').style.color='#45a66b'; document.getElementById('err').textContent='账号创建成功，请登录'; registerForm.reset(); document.getElementById('cancelRegister').click(); }
+      else { document.getElementById('err').style.color='#f2635f'; document.getElementById('err').textContent=j.error || '创建失败'; }
     });
   </script>
 </body>

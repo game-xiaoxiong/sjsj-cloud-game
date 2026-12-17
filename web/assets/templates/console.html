@@ -96,15 +96,16 @@
 
             <div class="feat">
               <div class="feat-top"><span class="feat-name"><span class="feat-ico" style="background:#6b9bd2">城</span>城池自动维护</span></div>
-              <div class="feat-desc">按最大结束时间自动收石料/肉 + 开蛋孵蛋</div>
+              <div class="feat-desc">肉/石自动收取并补放最高已解锁档；蛋按品质从低到高，120次保底使用背包最高档。到期自动检查，操作时间记入日志。</div>
               <div class="feat-params">
                 <label class="kc-check"><input id="kcCollect" type="checkbox" checked> 采集石料/肉</label>
                 <label class="kc-check"><input id="kcHatch" type="checkbox" checked> 异兽孵蛋</label>
                 <label>轮数 <input id="kcRounds" type="number" value="0" min="0" max="10000" title="0=不限"></label>
                 <label>时长(秒) <input id="kcDuration" type="number" value="0" min="0" title="0=不限"></label>
-                <label>间隔(秒) <input id="kcInterval" type="number" value="3" min="1" step="1"></label>
+                <label>最小检查间隔(秒) <input id="kcInterval" type="number" value="3" min="1" max="60" step="1"></label>
               </div>
               <button class="feat-btn ghost" onclick="runKingdomAuto()">开启维护</button>
+              <button class="feat-btn ghost" onclick="stopKingdomAuto()">停止维护</button>
             </div>
 
             <div class="feat">
@@ -145,7 +146,7 @@
     let accounts = [];
     let selectedId = null;
 
-    const ACTION_LABEL = {login:'登录游戏服', inventory_refresh:'刷新背包', soulcatch:'魂器捕捉', quiz:'煮酒答题', kingdom_auto:'城池维护'};
+    const ACTION_LABEL = {login:'登录游戏服', inventory_refresh:'刷新背包', soulcatch:'魂器捕捉', quiz:'煮酒答题', kingdom_auto:'城池维护', kingdom_auto_stop:'停止城池维护'};
     const STATUS_LABEL = {pending:'等待执行', dispatched:'已分发', running:'执行中', done:'完成', failed:'失败'};
     const STATUS_CLS = {done:'success', failed:'danger', running:'info', dispatched:'info', pending:'warn'};
 
@@ -266,11 +267,21 @@
       toast('城池自动维护已提交…');
       scrollToPanel('.col-logs');
       try {
-        const task = await runTask(`/api/accounts/${selectedId}/kingdom/auto`, body);
-        const res = task._result || {};
-        toast(task.status === 'done'
-          ? `维护完成：收取${res.collected||0} 开蛋${res.opened||0} 孵蛋${res.hatched||0}`
-          : '失败：' + (task.message||''));
+        const response = await fetch(`/api/accounts/${selectedId}/kingdom/auto`, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+        });
+        const result = await response.json();
+        if(!result.ok) throw new Error(result.error || '开启失败');
+        toast(`检查任务 #${result.task.id} 已提交，关闭页面后仍由 worker 继续运行`);
+        loadTasks();
+      } catch(err){ toast(err.message); }
+    }
+
+    async function stopKingdomAuto(){
+      if(!requireAccount()) return;
+      try {
+        const task = await runTask(`/api/accounts/${selectedId}/kingdom/stop`, {});
+        toast(task.message || '停止请求已提交');
         loadTasks();
       } catch(err){ toast(err.message); }
     }

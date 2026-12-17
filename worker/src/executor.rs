@@ -39,6 +39,12 @@ pub struct Executor {
     pending: Mutex<std::collections::HashSet<i64>>,
     /// 验证码待处理会话：account_id -> cookies
     pub pending_captcha: Mutex<HashMap<i64, BTreeMap<String, String>>>,
+    kingdom_runs: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+}
+
+struct KingdomRunGuard { executor: Arc<Executor>, account_id: i64 }
+impl Drop for KingdomRunGuard {
+    fn drop(&mut self) { self.executor.kingdom_runs.lock().unwrap().remove(&self.account_id); }
 }
 
 impl Executor {
@@ -48,6 +54,7 @@ impl Executor {
             tokens: Mutex::new(HashMap::new()),
             pending: Mutex::new(Default::default()),
             pending_captcha: Mutex::new(HashMap::new()),
+            kingdom_runs: Mutex::new(HashMap::new()),
         })
     }
 
@@ -140,8 +147,10 @@ impl Executor {
 
     /// 执行任务，返回终态。
     pub async fn execute(self: &Arc<Self>, task: &Task,
-                         mut progress: impl FnMut(String) + Send) -> TaskOutcome {
-        let logger = TaskLogger::new(task.account_id, &task.username);
+                         mut progress: impl FnMut(String) + Send,
+                         live: Option<tokio::sync::mpsc::UnboundedSender<TaskLogEntry>>) -> TaskOutcome {
+        let mut logger = TaskLogger::new(task.account_id, &task.username);
+        logger.live = live;
         let creds_user = task.username.clone();
         let _ = creds_user;
         let outcome = async {
@@ -151,6 +160,15 @@ impl Executor {
                 "soulcatch" => self.do_soulcatch(task, &logger, &mut progress).await,
                 "quiz" => self.do_quiz(task, &logger).await,
                 "kingdom_auto" => self.do_kingdom(task, &logger, &mut progress).await,
+                "kingdom_auto_stop" => {
+                    let running = self.kingdom_runs.lock().unwrap().get(&task.account_id).cloned();
+                    if let Some(cancel) = running {
+                        cancel.store(true, Ordering::Relaxed);
+                        outcome_done(&logger, "已请求停止城池维护，当前操作确认后退出", json!({"stopping": true}))
+                    } else {
+                        outcome_done(&logger, "该账号没有运行中的城池维护", json!({"stopping": false}))
+                    }
+                }
                 "star_farm" => self.do_star_farm(task, &logger, &mut progress).await,
                 other => outcome_fail(&logger, &format!("未知动作 {other}")),
             }
@@ -242,24 +260,47 @@ impl Executor {
 
     async fn do_kingdom(self: &Arc<Self>, task: &Task, logger: &TaskLogger,
                         progress: &mut (impl FnMut(String) + Send)) -> TaskOutcome {
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut runs = self.kingdom_runs.lock().unwrap();
+            if runs.contains_key(&task.account_id) {
+                return outcome_fail(logger, "该账号已有城池维护检查任务，请勿重复开启");
+            }
+            runs.insert(task.account_id, cancel.clone());
+        }
+        let _guard = KingdomRunGuard { executor: self.clone(), account_id: task.account_id };
         let p = &task.params;
         let collect = p.get("collect").and_then(|v| v.as_bool()).unwrap_or(true);
         let hatch = p.get("hatch").and_then(|v| v.as_bool()).unwrap_or(true);
-        let max_rounds = p.get("max_rounds").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let max_rounds = i32::try_from(p.get("max_rounds").and_then(|v| v.as_i64()).unwrap_or(0)).unwrap_or(-1);
         let max_duration = p.get("max_duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let min_interval = p.get("min_interval").and_then(|v| v.as_f64()).unwrap_or(3.0);
         let player_id = p.get("player_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         match self.sess(task, logger).await {
             Ok(c) => {
+                // 804缓存是自身readPlayerSimpleData：i32头 + u32角色ID。
+                // 城池查询必须使用角色ID，不能把平台账号ID或默认0当作角色ID。
+                let own_id = c.last_packet(804).filter(|p| p.len() >= 8)
+                    .map(|p| u32::from_le_bytes(p[4..8].try_into().unwrap())).filter(|id| *id != 0);
+                let Some(own_id) = own_id else {
+                    return outcome_fail(logger, "尚未收到自身角色数据(804)，请登录游戏服后重新开启维护");
+                };
+                if player_id != 0 && player_id != own_id {
+                    return outcome_fail(logger, "城池维护仅支持当前登录角色");
+                }
                 let out = kingdom_auto::run_kingdom_auto(
                     &c, logger, collect, hatch, max_rounds, max_duration,
-                    min_interval, player_id, move |m| progress(m)).await;
+                    min_interval, own_id, &cancel, move |m| progress(m)).await;
                 let ok = out["collected"].as_i64().unwrap_or(0) > 0
                     || out["opened"].as_i64().unwrap_or(0) > 0
                     || out["hatched"].as_i64().unwrap_or(0) > 0;
                 let summary = out["summary"].as_str().unwrap_or("").to_string();
                 logger.log("kingdom_auto_task", if ok { "success" } else { "warn" }, &summary);
-                outcome_done(logger, &summary, out)
+                if out["failed"].as_bool().unwrap_or(false) {
+                    outcome_fail_extra(logger, &summary, out)
+                } else {
+                    outcome_done(logger, &summary, out)
+                }
             }
             Err(o) => o,
         }
@@ -452,27 +493,48 @@ async fn run_one_task(
                 "account_id": account_id, "message": "开始执行"})).await;
     // 登录任务一开始就绑定（验证码重试需同进程）
     let is_login = task.action == "login";
-    if is_login {
+    if is_login || task.action == "kingdom_auto" {
         send(json!({"type": MSG_BINDING, "account_id": account_id})).await;
     }
     let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (ltx, mut lrx) = tokio::sync::mpsc::unbounded_channel::<TaskLogEntry>();
+    let stream_logs = task.action == "kingdom_auto";
     let sink_p = sink.clone();
     let tid = task_id;
     let aid = account_id;
+    let live_username = username.clone();
     let progress_task = tokio::spawn(async move {
-        while let Some(msg) = prx.recv().await {
-            let mut s = sink_p.lock().await;
-            if let Some(s) = s.as_mut() {
-                let _ = s.send(Message::Text(json!({
-                    "type": MSG_TASK_UPDATE, "task_id": tid, "account_id": aid,
-                    "status": TASK_RUNNING, "message": msg,
-                }).to_string().into())).await;
+        let (mut progress_open, mut logs_open) = (true, true);
+        while progress_open || logs_open {
+            let update = tokio::select! {
+                message = prx.recv(), if progress_open => match message {
+                    Some(message) => Some(json!({"type": MSG_TASK_UPDATE, "task_id": tid,
+                        "account_id": aid, "status": TASK_RUNNING, "message": message})),
+                    None => { progress_open = false; None }
+                },
+                entry = lrx.recv(), if logs_open => match entry {
+                    Some(entry) => Some(json!({"type": MSG_TASK_UPDATE, "task_id": tid,
+                        "account_id": aid, "username": live_username, "status": TASK_RUNNING,
+                        "message": entry.detail, "logs": [entry]})),
+                    None => { logs_open = false; None }
+                },
+            };
+            if let Some(update) = update {
+                let mut s = sink_p.lock().await;
+                if let Some(s) = s.as_mut() {
+                    let _ = s.send(Message::Text(update.to_string().into())).await;
+                }
             }
         }
     });
 
-    let outcome = executor.execute(&task, |m| { let _ = ptx.send(m); }).await;
-    progress_task.abort();
+    // 城池日志已携带实时进度，避免两条队列交错导致页面退回较早的操作。
+    let outcome = executor.execute(&task, |m| { if !stream_logs { let _ = ptx.send(m); } },
+        stream_logs.then(|| ltx.clone())).await;
+    drop(ptx);
+    drop(ltx);
+    // 先发完队列日志再发终态，避免长任务结束时丢失末尾记录或覆盖终态。
+    let _ = progress_task.await;
 
     send(json!({
         "type": MSG_TASK_UPDATE, "task_id": task_id, "account_id": account_id,

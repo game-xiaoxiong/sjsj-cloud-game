@@ -158,8 +158,9 @@ pub fn kingdom_set_product(building_id: i32, index: i32, farm_id: i32) -> Vec<u8
 
 pub fn animal_bag_all() -> Vec<u8> { build_body(cmd::ANIMAL_BAG_ALL, &[]) }
 
-pub fn animal_set_prod(pond_id: u32, egg_spec_id: u32) -> Vec<u8> {
-    build_body(cmd::ANIMAL_SET_PROD, &[u32_(pond_id), u32_(egg_spec_id)].concat())
+/// egg_bag_index 为异兽背包槽位（AnimalCampEggUpgradePanel.m_prop.specId），不是道具ID。
+pub fn animal_set_prod(pond_id: u32, egg_bag_index: u32) -> Vec<u8> {
+    build_body(cmd::ANIMAL_SET_PROD, &[u32_(pond_id), u32_(egg_bag_index)].concat())
 }
 
 pub fn animal_retrieve(pond_id: u32) -> Vec<u8> {

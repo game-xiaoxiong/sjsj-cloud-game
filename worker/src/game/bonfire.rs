@@ -158,7 +158,7 @@ pub async fn run_quiz(
     max_questions: i32,
 ) -> QuizOutcome {
     let max_questions = max_questions.clamp(1, 50);
-    let b = bank();
+    let question_bank = bank();
     let mut my_answers: HashMap<i32, i32> = HashMap::new();
     let mut counted_correct: std::collections::HashSet<i32> = Default::default();
     let mut sources: HashMap<String, i32> = HashMap::new();
@@ -215,6 +215,7 @@ pub async fn run_quiz(
 
         // 新题 → 提交
         if st.answer_status == ANS_ANSWERING && st.question_id > 0 && st.question_id != current_qid {
+            let question = question_bank.get(&st.question_id.to_string());
             let (selected, source) = match kb_get(st.question_id as i64) {
                 Some(a) => (a, "knowledge"),
                 None => (rand::thread_rng().gen_range(1..=4), "random"),
@@ -232,7 +233,10 @@ pub async fn run_quiz(
             answered += 1;
             my_answers.insert(st.question_id, selected);
             logger.log("quiz", "info",
-                       &format!("第{answered}题 qid={} 选择={selected} 来源={source}", st.question_id));
+                       &format!("第{answered}题 qid={} 选择={selected} 来源={source} 题目={}",
+                           st.question_id,
+                           question.and_then(|q| q.get("question")).and_then(|q| q.as_str())
+                               .unwrap_or("客户端题库未收录")));
         } else if st.answer_status == ANS_WAIT_NEXT && st.status_end_time > 0 {
             // 按服务端倒计时等待
             let remaining = st.status_end_time - crate::common::now_ts() as i32;

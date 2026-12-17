@@ -59,7 +59,7 @@ pub fn now_ts() -> i64 {
 // 任务动作 / 状态
 // ---------------------------------------------------------------------------
 pub fn all_actions() -> Vec<&'static str> {
-    vec!["login", "inventory_refresh", "soulcatch", "quiz", "kingdom_auto", "star_farm"]
+    vec!["login", "inventory_refresh", "soulcatch", "quiz", "kingdom_auto", "kingdom_auto_stop", "star_farm"]
 }
 
 pub const TASK_PENDING: &str = "pending";

@@ -24,11 +24,24 @@ pub struct Packet {
 
 pub type Listener = mpsc::UnboundedSender<Packet>;
 
+#[derive(Default)]
+struct PacketCache {
+    revision: u64,
+    packets: HashMap<u16, (u64, Vec<u8>)>,
+}
+
+impl PacketCache {
+    fn insert(&mut self, cmd: u16, payload: Vec<u8>) {
+        self.revision += 1;
+        self.packets.insert(cmd, (self.revision, payload));
+    }
+}
+
 struct Inner {
     connected: AtomicU32, // 0=断开 1=连接
     sn: AtomicU32,
     /// 每个协议号最近一次回包（防监听竞态）
-    last_packets: Mutex<HashMap<u16, Vec<u8>>>,
+    last_packets: Mutex<PacketCache>,
     listeners: Mutex<HashMap<u16, Vec<Listener>>>,
 }
 
@@ -50,7 +63,7 @@ impl GameClient {
             inner: Arc::new(Inner {
                 connected: AtomicU32::new(0),
                 sn: AtomicU32::new(0),
-                last_packets: Mutex::new(HashMap::new()),
+                last_packets: Mutex::new(PacketCache::default()),
                 listeners: Mutex::new(HashMap::new()),
             }),
             writer: AsyncMutex::new(None),
@@ -67,7 +80,7 @@ impl GameClient {
         let (mut rd, wr) = stream.into_split();
         *self.writer.lock().await = Some(wr);
         self.inner.connected.store(1, Ordering::Relaxed);
-        self.inner.last_packets.lock().unwrap().clear();
+        *self.inner.last_packets.lock().unwrap() = PacketCache::default();
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
@@ -186,7 +199,12 @@ impl GameClient {
 
     /// 某协议号最近一次回包（不消费）。
     pub fn last_packet(&self, cmd: u16) -> Option<Vec<u8>> {
-        self.inner.last_packets.lock().unwrap().get(&cmd).cloned()
+        self.last_packet_with_revision(cmd).map(|(_, payload)| payload)
+    }
+
+    /// 同内容的重复推送也有独立序号，可跨协议比较最新服务器状态。
+    pub fn last_packet_with_revision(&self, cmd: u16) -> Option<(u64, Vec<u8>)> {
+        self.inner.last_packets.lock().unwrap().packets.get(&cmd).cloned()
     }
 
     pub fn set_last_packet(&self, cmd: u16, payload: &[u8]) {
@@ -195,7 +213,7 @@ impl GameClient {
 
     /// 弹出某协议号缓存（inventory 用）。
     pub fn pop_last_packet(&self, cmd: u16) -> Option<Vec<u8>> {
-        self.inner.last_packets.lock().unwrap().remove(&cmd)
+        self.inner.last_packets.lock().unwrap().packets.remove(&cmd).map(|(_, payload)| payload)
     }
 }
 

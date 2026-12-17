@@ -118,17 +118,23 @@ pub struct TaskLogger {
     pub account_id: i64,
     pub username: String,
     pub logs: std::sync::Arc<std::sync::Mutex<Vec<TaskLogEntry>>>,
+    /// 长任务日志实时上报；成功入队的日志不再保存在内存中。
+    pub live: Option<tokio::sync::mpsc::UnboundedSender<TaskLogEntry>>,
 }
 
 impl TaskLogger {
     pub fn new(account_id: i64, username: &str) -> Self {
-        Self { account_id, username: username.to_string(), logs: Default::default() }
+        Self { account_id, username: username.to_string(), logs: Default::default(), live: None }
     }
 
     pub fn log(&self, action: &str, level: &str, detail: &str) {
-        self.logs.lock().unwrap().push(TaskLogEntry {
+        let entry = TaskLogEntry {
             action: action.into(), level: level.into(), detail: detail.into(),
-        });
+        };
+        if let Some(tx) = &self.live {
+            if tx.send(entry.clone()).is_ok() { return; }
+        }
+        self.logs.lock().unwrap().push(entry);
     }
 
     pub fn as_list(&self) -> Vec<TaskLogEntry> {

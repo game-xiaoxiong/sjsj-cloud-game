@@ -34,6 +34,21 @@ fn templates() -> Environment<'static> {
 static STYLE_CSS: &str = include_str!("../assets/static/style.css");
 static APP_JS: &str = include_str!("../assets/static/app.js");
 
+#[cfg(test)]
+mod kingdom_tests {
+    use super::*;
+    #[test]
+    fn console_renders_background_maintenance_controls() {
+        let env = templates();
+        let html = env.get_template("console.html").unwrap().render(context! {
+            accounts => json!([]), executors => json!([]), soul_options => json!([]),
+        }).unwrap();
+        assert!(html.contains("停止维护"));
+        assert!(html.contains("120次保底"));
+        assert!(html.contains("关闭页面后仍由 worker 继续运行"));
+    }
+}
+
 #[derive(Clone)]
 pub struct WebState {
     pub http: reqwest::Client,
@@ -379,8 +394,8 @@ async fn api_kingdom_auto(state: State<WebState>, headers: HeaderMap, Path(id): 
     let max_duration = data["max_duration"].as_f64().unwrap_or(0.0);
     let min_interval = data["min_interval"].as_f64().unwrap_or(3.0);
     let player_id = data["player_id"].as_i64().unwrap_or(0);
-    if !(0..=10000).contains(&max_rounds) || max_duration < 0.0 || min_interval < 1.0 {
-        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "轮数 0~10000，时长≥0，间隔≥1秒"}))).into_response();
+    if !(0..=10000).contains(&max_rounds) || !(0.0..=31_536_000.0).contains(&max_duration) || !(1.0..=60.0).contains(&min_interval) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "轮数0~10000，时长0~31536000秒，间隔1~60秒"}))).into_response();
     }
     if !collect && !hatch {
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "采集与孵蛋至少启用一项"}))).into_response();
@@ -533,6 +548,13 @@ async fn main() {
         }))
         .route("/api/accounts/{id}/quiz", route_post(api_quiz))
         .route("/api/accounts/{id}/kingdom/auto", route_post(api_kingdom_auto))
+        .route("/api/accounts/{id}/kingdom/stop", route_post(|State(s): State<WebState>, headers: HeaderMap,
+            Path(id): Path<i64>| async move {
+            if !check_auth(&headers) { return Redirect::to("/login").into_response(); }
+            api_call(&s, &headers, "POST", "/api/tasks", Some(json!({
+                "account_id": id, "action": "kingdom_auto_stop", "params": {},
+            }))).await
+        }))
         .route("/api/accounts/{id}/soulcatch", route_post(api_soulcatch))
         .route("/api/accounts/{id}/star/farm", route_post(api_star_farm))
         .route("/api/tasks", route_get(|State(s): State<WebState>, headers: HeaderMap,
